@@ -1648,6 +1648,16 @@ export async function adminUpdateBrewery(req, env, { id }) {
 
   const effectiveId = newId || id;
 
+  // Erstfreigabe eines Orts: seine offenen Preise (direkt in die D1 geschrieben,
+  // z. B. von der Daten-Recherche) mit freigeben. Sonst bleibt der Ort ohne
+  // Preis und fehlt in „Neu auf dem Atlas“ und allen Ranglisten. Beim bloßen
+  // Bearbeiten eines schon freigegebenen Orts bleiben offene Preise offen.
+  const approvesVenue = body.status === "approved"
+    && (await env.DB.prepare("SELECT status FROM breweries WHERE id = ?").bind(id).first())?.status !== "approved";
+  const approvePricesStmt = () => env.DB.prepare(
+    "UPDATE prices SET status = 'approved' WHERE brewery_id = ? AND status = 'pending'"
+  ).bind(effectiveId);
+
   if (newId) {
     // ID-Umbenennung: alle Felder + id in einem Batch
     const allFields = [...fields, "id = ?", "updated_at = datetime('now')"];
@@ -1675,6 +1685,7 @@ export async function adminUpdateBrewery(req, env, { id }) {
       env.DB.prepare("DELETE FROM untappd_cache WHERE atlas_id = ?").bind(id),
       // Links in Magazin-Artikeln (/ort/<id>)
       ...renameLinkStmts(env, "brewery", id, newId),
+      ...(approvesVenue ? [approvePricesStmt()] : []),
     ];
     if (styleIds !== null) {
       stmts.push(env.DB.prepare("DELETE FROM brewery_styles WHERE brewery_id = ?").bind(newId));
@@ -1690,9 +1701,10 @@ export async function adminUpdateBrewery(req, env, { id }) {
   if (fields.length) {
     fields.push("updated_at = datetime('now')");
     values.push(id);
-    await env.DB.prepare(
-      `UPDATE breweries SET ${fields.join(", ")} WHERE id = ?`
-    ).bind(...values).run();
+    await env.DB.batch([
+      env.DB.prepare(`UPDATE breweries SET ${fields.join(", ")} WHERE id = ?`).bind(...values),
+      ...(approvesVenue ? [approvePricesStmt()] : []),
+    ]);
   }
   await fetchNewPlaceRating(env, body);
   // Geänderte Untappd-Zuordnung sofort wirksam machen statt 24 h Cache abzuwarten
@@ -2184,8 +2196,17 @@ export async function adminUpdatePrice(req, env, { id }) {
     }
   }
   if (!fields.length) return error(400, "no-fields");
-  values.push(parseInt(id, 10));
-  await env.DB.prepare(`UPDATE prices SET ${fields.join(", ")} WHERE id = ?`).bind(...values).run();
+  const priceId = parseInt(id, 10);
+  values.push(priceId);
+  // Den Ort (vor und nach einer Umhängung) als geändert markieren: Preise haben
+  // kein updated_at, und eine spät freigegebene Meldung behält ihr altes
+  // created_at. Ohne das sähen IndexNow-Sweep und Sitemap-lastmod die Änderung nie.
+  const touch = "UPDATE breweries SET updated_at = datetime('now') WHERE id IN (SELECT brewery_id FROM prices WHERE id = ?)";
+  await env.DB.batch([
+    env.DB.prepare(touch).bind(priceId),
+    env.DB.prepare(`UPDATE prices SET ${fields.join(", ")} WHERE id = ?`).bind(...values),
+    env.DB.prepare(touch).bind(priceId),
+  ]);
   return json({ ok: true });
 }
 
