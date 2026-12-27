@@ -22,7 +22,7 @@
 // ============================================================
 
 import { json, error, str, oneOf, safeHref, assertNoMarkup } from "./utils.js";
-import { requireAdmin, escHtml } from "./routes.js";
+import { requireAdmin, escHtml, TITLE_MAX } from "./routes.js";
 
 const SITE = "https://altbieratlas.de";
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
@@ -407,11 +407,11 @@ function metaDesc(row) {
 
 const ORG = { "@type": "Organization", "name": "Altbieratlas", "url": `${SITE}/` };
 
-function ldScript(obj) {
+export function ldScript(obj) {
   return `<script type="application/ld+json">${JSON.stringify(obj).replace(/</g, "\\u003c")}</script>`;
 }
 
-function setMeta(html, { title, desc, url }) {
+export function setMeta(html, { title, desc, url }) {
   const t = escHtml(title), d = escHtml(desc), u = escHtml(url);
   const rep = (re, v) => { html = html.replace(re, (m, a, b) => `${a}${v}${b}`); };
   rep(/(<title>)[^<]*(<\/title>)/, t);
@@ -427,14 +427,14 @@ function setMeta(html, { title, desc, url }) {
   return html;
 }
 
-async function asset(req, env, pathname) {
+export async function asset(req, env, pathname) {
   const u = new URL(req.url);
   u.pathname = pathname;
   u.search = "";
   return env.ASSETS.fetch(new Request(u.toString(), req));
 }
 
-function htmlRes(html, assetRes, { noStore = false } = {}) {
+export function htmlRes(html, assetRes, { noStore = false } = {}) {
   const headers = new Headers(assetRes.headers);
   headers.set("content-type", "text/html; charset=utf-8");
   headers.set("cache-control", noStore ? "private, no-store" : "public, max-age=300, stale-while-revalidate=3600");
@@ -506,7 +506,10 @@ export async function servePost(req, env, { id }) {
   const pageUrl = `${SITE}/magazin/${encodeURIComponent(row.id)}`;
   const desc = metaDesc(row);
   const updated = String(row.updated_at || "").slice(0, 10);
-  let html = setMeta(await assetRes.text(), { title: `${row.title_de} · Altbieratlas`, desc, url: pageUrl });
+  // Zusatz nur, wenn der Titel damit noch in die Suchergebnisse passt
+  const suffixed = `${row.title_de} · Altbieratlas`;
+  const title = suffixed.length <= TITLE_MAX ? suffixed : row.title_de;
+  let html = setMeta(await assetRes.text(), { title, desc, url: pageUrl });
   if (!isPublic) {
     html = html.replace("</head>", '<meta name="robots" content="noindex, nofollow" />\n</head>');
   }

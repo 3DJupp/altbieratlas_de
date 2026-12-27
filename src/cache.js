@@ -25,13 +25,13 @@ const GEN_TTL = 7 * 24 * 3600;
 // Bewusst NICHT dabei: /api/admin/*, /api/geocode und /api/untappd/*
 // (eigene Logik bzw. eigener Cache), statische Dateien (ASSETS cached selbst).
 const EXACT = new Set([
-  "/", "/ranglisten", "/wissen", "/sorten", "/ort", "/event", "/impressum",
+  "/", "/ranglisten", "/wissen", "/sorten", "/termine", "/staedte", "/ort", "/event", "/impressum",
   "/sitemap.xml", "/llms.txt", "/llms-full.txt",
   "/api/config", "/api/stats", "/api/breweries", "/api/styles", "/api/prices",
   "/api/events", "/api/venue-types", "/api/glossary", "/api/rivals/votes",
   "/api/og/ort", "/api/offers", "/magazin", "/api/posts",
 ]);
-const PREFIXES = ["/ort/", "/stadt/", "/magazin/", "/api/breweries/", "/api/events/", "/api/posts/"];
+const PREFIXES = ["/ort/", "/stadt/", "/sorten/", "/magazin/", "/api/breweries/", "/api/styles/", "/api/events/", "/api/posts/"];
 
 // Tracking-Parameter ändern die Antwort nicht → nicht in den Key, sonst
 // erzeugt jeder geteilte Link mit utm_* einen eigenen Cache-Eintrag.
@@ -67,12 +67,17 @@ export function bumpGeneration(ctx) {
   writeGeneration(caches.default, ctx);
 }
 
+// Die Worker-Version gehört in den Key: gecachtes HTML verweist auf Assets mit
+// genau dieser Version, nach einem Deploy darf es nicht weiterleben.
+let version = "";
+export function setCacheVersion(v) { version = v || ""; }
+
 function keyFor(url, gen) {
   const k = new URL(url.origin + url.pathname);
   const params = [...url.searchParams].filter(([n]) => !IGNORED_PARAMS.test(n));
   params.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
   for (const [n, v] of params) k.searchParams.append(n, v);
-  k.searchParams.set("__gen", gen);
+  k.searchParams.set("__gen", version ? `${gen}.${version}` : gen);
   return new Request(k.toString(), { method: "GET" });
 }
 

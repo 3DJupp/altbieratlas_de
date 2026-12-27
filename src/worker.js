@@ -8,23 +8,27 @@
 import * as R from "./routes.js";
 import * as SEO from "./seo.js";
 import * as P from "./posts.js";
+import { getStyle, serveStyle } from "./styles.js";
+import { serveTermine } from "./termine.js";
 import { error, hashPassword, sendAdminDigest, digestSchedule, configureCurrency } from "./utils.js";
 import { meterEnv } from "./d1meter.js";
 import { refreshRatings } from "./googlePlaces.js";
 
 // Muss exakt dem zweiten Eintrag unter [triggers] crons in wrangler.toml entsprechen
 const GOOGLE_RATINGS_CRON = "0 4-6 * * 1";
-import { isCacheable, withEdgeCache, bumpGeneration, purge } from "./cache.js";
+import { isCacheable, withEdgeCache, bumpGeneration, purge, setCacheVersion } from "./cache.js";
+import { injectShell, versionAssets, assetVersion, assetCacheControl } from "./shell.js";
 
 // Minimaler Router mit Pfad-Parameter-Matching (/x/:id)
-function match(pattern, path) {
+export function match(pattern, path) {
   const pParts = pattern.split("/").filter(Boolean);
   const uParts = path.split("/").filter(Boolean);
   if (pParts.length !== uParts.length) return null;
   const params = {};
   for (let i = 0; i < pParts.length; i++) {
     if (pParts[i].startsWith(":")) {
-      params[pParts[i].slice(1)] = decodeURIComponent(uParts[i]);
+      // Kaputtes %-Escape (/api/breweries/%E0): keine Route → 404 statt 500
+      try { params[pParts[i].slice(1)] = decodeURIComponent(uParts[i]); } catch { return null; }
     } else if (pParts[i] !== uParts[i]) {
       return null;
     }
@@ -79,6 +83,31 @@ async function notFoundPage(env, request) {
   });
 }
 
+// Städte für den Footer. Pro Isolate zehn Minuten gemerkt, damit auch Seiten
+// ohne Edge-Cache (Formulare) nicht bei jedem Aufruf D1 abfragen.
+let footerCities = { at: 0, list: [] };
+async function citiesForFooter(env) {
+  if (!env.DB) return [];
+  if (footerCities.list.length && Date.now() - footerCities.at < 600000) return footerCities.list;
+  const list = Object.entries(await R.cityIndex(env))
+    .map(([slug, e]) => ({ slug, city: e.city, count: e.total, current: e.current }));
+  if (list.length) footerCities = { at: Date.now(), list };
+  return list;
+}
+
+// Jede HTML-Antwort bekommt Navigation, Footer und versionierte Asset-URLs.
+// Der ETag der Vorlage gilt danach nicht mehr, sonst antwortete ASSETS mit 304
+// auf eine Seite, deren Navigation oder Asset-Version sich geändert hat.
+async function finishHtml(request, env, res) {
+  if (!(res.headers.get("content-type") || "").includes("text/html") || !res.body) return res;
+  // Fehlerseiten lösen keine Städte-Abfrage aus (Scanner treffen sie ständig)
+  const cities = res.status === 404 ? footerCities.list : await citiesForFooter(env);
+  const html = versionAssets(injectShell(await res.text(), cities), assetVersion(env));
+  const headers = new Headers(res.headers);
+  for (const h of ["etag", "last-modified", "content-length"]) headers.delete(h);
+  return new Response(html, { status: res.status, statusText: res.statusText, headers });
+}
+
 const ROUTES = [
   // --- Public ---
   ["GET",    "/api/config",                                R.getPublicConfig],
@@ -86,6 +115,7 @@ const ROUTES = [
   ["GET",    "/api/breweries",                             R.listBreweries],
   ["GET",    "/api/breweries/:id",                         R.getBrewery],
   ["GET",    "/api/styles",                                R.listStyles],
+  ["GET",    "/api/styles/:id",                            getStyle],
   ["GET",    "/api/prices",                                R.listPrices],
   ["POST",   "/api/prices",                                R.postPrice],
   ["GET",    "/api/events",                                R.listEvents],
@@ -212,14 +242,23 @@ const worker = {
     }
     const { env, stats } = meterEnv(rawEnv);
     configureCurrency(env);
+    setCacheVersion(assetVersion(env));
     const url = new URL(request.url);
     const path = url.pathname;
+    // Seiten (keine Dateien) nie bedingt bei ASSETS anfragen, siehe finishHtml()
+    if (request.method === "GET" && !path.startsWith("/api/") && !/\.(?!html$)[a-z0-9]+$/i.test(path)
+        && (request.headers.has("if-none-match") || request.headers.has("if-modified-since"))) {
+      const headers = new Headers(request.headers);
+      headers.delete("if-none-match");
+      headers.delete("if-modified-since");
+      request = new Request(request, { headers });
+    }
     const render = async () => {
       const res = await handle(request, env, ctx);
       // Sprachvariante vor dem Cachen anwenden → ?lang=en wird als eigene,
       // fertig umgeschriebene Antwort abgelegt
       return request.method === "GET" && !path.startsWith("/api/")
-        ? SEO.applyLangVariant(request, res)
+        ? SEO.applyLangVariant(request, await finishHtml(request, env, res))
         : res;
     };
     const res = isCacheable(request, url)
@@ -232,6 +271,7 @@ const worker = {
     if (request.method !== "GET" && path.startsWith("/api/admin/") && res.ok
         && !path.startsWith("/api/admin/log") && !path.includes("reset")) {
       bumpGeneration(ctx);
+      footerCities = { at: 0, list: [] };
       if (!env.ATLAS_PREVIEW) ctx.waitUntil(SEO.pingIndexNow(env, request));
     }
     // Neue Stimme → Abstimmungsstand nicht erst nach Ablauf der TTL zeigen
@@ -251,6 +291,8 @@ const SECURITY_HEADERS = {
   "x-content-type-options": "nosniff",
   "referrer-policy": "strict-origin-when-cross-origin",
   "x-frame-options": "SAMEORIGIN",
+  // Ohne includeSubDomains: Subdomains entscheidet das Dashboard, nicht der Worker
+  "strict-transport-security": "max-age=31536000",
 };
 // Worker Previews (dev.altbieratlas.de, ATLAS_PREVIEW aus [previews.vars]):
 // Cloudflare setzt dort kein X-Robots-Tag, also hier für jede Antwort.
@@ -304,6 +346,25 @@ async function handle(request, env, ctx) {
       }
     }
     return error(404, "api-route-not-found", { path: url.pathname });
+  }
+
+  // Schrägstrich am Ende vereinheitlichen: /seite/ → /seite. Sonst wäre jede Seite
+  // unter zwei URLs mit 200 erreichbar. /ort/, /stadt/ und /presse/ haben unten
+  // ein eigenes Ziel und sollen keine Weiterleitungskette bilden.
+  if (request.method === "GET" && url.pathname.length > 1 && url.pathname.endsWith("/")
+      && !/^\/(ort|stadt|presse)\/$/.test(url.pathname)) {
+    const dest = new URL(request.url);
+    dest.pathname = dest.pathname.replace(/\/+$/, "") || "/";
+    return Response.redirect(dest.toString(), 301);
+  }
+
+  // Browser, Feedreader und Google fragen /favicon.ico ohne Verweis im HTML an
+  if (request.method === "GET" && url.pathname === "/favicon.ico" && env.ASSETS) {
+    const icon = new URL("/favicon-32.png", request.url);
+    const res = await env.ASSETS.fetch(new Request(icon.toString(), request));
+    const out = new Response(res.body, res);
+    out.headers.set("cache-control", "public, max-age=86400, stale-while-revalidate=604800");
+    return out;
   }
 
   // Foto-Auslieferung aus R2 (Brauerei-/Ortfotos, kein Fallback)
@@ -379,7 +440,7 @@ async function handle(request, env, ctx) {
 
   // /<page>.html → /<page>  (301, kanonische Clean URLs)
   // /index.html  → /
-  const ALL_PAGES = ["ranglisten", "wissen", "sorten", "beitragen", "rivalen", "kooperation", "impressum", "admin", "ort", "brauerei", "event", "staedte", "magazin"];
+  const ALL_PAGES = ["ranglisten", "wissen", "sorten", "beitragen", "rivalen", "kooperation", "impressum", "admin", "ort", "brauerei", "event", "staedte", "magazin", "termine"];
   if (request.method === "GET" && url.pathname.endsWith(".html")) {
     const name = url.pathname.slice(1, -5); // strip leading / and trailing .html
     if (name === "index") {
@@ -401,6 +462,12 @@ async function handle(request, env, ctx) {
     if (name === "stadt") {
       const dest = new URL(request.url);
       dest.pathname = "/staedte";
+      dest.search = "";
+      return Response.redirect(dest.toString(), 301);
+    }
+    if (name === "sorte") {
+      const dest = new URL(request.url);
+      dest.pathname = "/sorten";
       dest.search = "";
       return Response.redirect(dest.toString(), 301);
     }
@@ -444,13 +511,6 @@ async function handle(request, env, ctx) {
     return Response.redirect(dest.toString(), 301);
   }
 
-  // Trailing Slash auf Ortsseiten vereinheitlichen: /ort/<slug>/ → /ort/<slug>
-  if (request.method === "GET" && /^\/ort\/.+\/$/.test(url.pathname)) {
-    const dest = new URL(request.url);
-    dest.pathname = dest.pathname.replace(/\/+$/, "");
-    return Response.redirect(dest.toString(), 301);
-  }
-
   // /ort/<slug> — SSR: Meta-Tags, JSON-LD und Seiteninhalt aus D1
   if (request.method === "GET" && url.pathname.startsWith("/ort/") && env.ASSETS && env.DB) {
     let slug = null;
@@ -476,6 +536,14 @@ async function handle(request, env, ctx) {
       console.error("[worker] impressum threw:", e?.stack || e);
       // Fallback: statische Datei ohne SSI ausliefern
     }
+  }
+
+  // /event ohne ID hat keinen Inhalt → Terminübersicht
+  if (request.method === "GET" && url.pathname === "/event" && !url.searchParams.get("id")) {
+    const dest = new URL(request.url);
+    dest.pathname = "/termine";
+    dest.searchParams.delete("id");
+    return Response.redirect(dest.toString(), 301);
   }
 
   // /event?id=... — SSR: title + meta tags mit echten Event-Daten befüllen
@@ -518,13 +586,34 @@ async function handle(request, env, ctx) {
     }
   }
 
-  // /magazin — Artikelliste (SSR, Fallback: statische Datei)
-  if (request.method === "GET" && /^\/magazin\/?$/.test(url.pathname) && env.ASSETS && env.DB) {
-    if (url.pathname.endsWith("/")) {
-      const dest = new URL(request.url);
-      dest.pathname = "/magazin";
-      return Response.redirect(dest.toString(), 301);
+  // /termine — kommende, feste und vergangene Termine (SSR, Fallback: statische Datei)
+  if (request.method === "GET" && url.pathname === "/termine" && env.ASSETS && env.DB) {
+    try {
+      return await serveTermine(request, env, R.PAGE_DATES["/termine"]);
+    } catch (e) {
+      console.error("[worker] serveTermine threw:", e?.stack || e);
     }
+  }
+
+  // /sorten/<id> — eine Sorte mit Ausschankorten und Preisen (SSR)
+  if (request.method === "GET" && url.pathname.startsWith("/sorten/") && env.ASSETS && env.DB) {
+    let id = null;
+    try { id = decodeURIComponent(url.pathname.slice(8)); } catch { /* kaputtes %-Escape */ }
+    if (!id || id.includes("/")) return notFoundPage(env, request);
+    try {
+      const res = await serveStyle(request, env, { id });
+      return res.status === 404 ? notFoundPage(env, request) : res;
+    } catch (e) {
+      console.error("[worker] serveStyle threw:", e?.stack || e);
+      // 503 statt 404: Eine kurze D1-Störung darf die Seite nicht aus dem Index werfen
+      return new Response("Kurz nicht erreichbar, bitte gleich noch einmal versuchen.", {
+        status: 503, headers: { "content-type": "text/plain; charset=utf-8", "retry-after": "300", "cache-control": "no-store" },
+      });
+    }
+  }
+
+  // /magazin — Artikelliste (SSR, Fallback: statische Datei)
+  if (request.method === "GET" && url.pathname === "/magazin" && env.ASSETS && env.DB) {
     try {
       return await P.serveMagazin(request, env, R.PAGE_DATES["/magazin"]);
     } catch (e) {
@@ -535,7 +624,7 @@ async function handle(request, env, ctx) {
   // /magazin/<id> — Artikel (SSR); unbekannt oder Entwurf ohne Admin-Sitzung → 404
   if (request.method === "GET" && url.pathname.startsWith("/magazin/") && env.ASSETS && env.DB) {
     let slug = null;
-    try { slug = decodeURIComponent(url.pathname.slice(9)).replace(/\/$/, ""); } catch { /* kaputtes %-Escape */ }
+    try { slug = decodeURIComponent(url.pathname.slice(9)); } catch { /* kaputtes %-Escape */ }
     if (!slug || slug.includes("/")) return notFoundPage(env, request);
     try {
       const res = await P.servePost(request, env, { id: slug });
@@ -561,7 +650,7 @@ async function handle(request, env, ctx) {
   // Extensionless URL → .html direkt servieren (kein Redirect, vermeidet Loop mit ASSETS)
   // impressum ausgenommen — wird oben mit SSI bedient
   // brauerei ausgenommen — wird oben auf /ort weitergeleitet
-  const PAGES = ["ranglisten", "wissen", "sorten", "beitragen", "rivalen", "kooperation", "admin", "ort", "event", "staedte", "magazin"];
+  const PAGES = ["ranglisten", "wissen", "sorten", "beitragen", "rivalen", "kooperation", "admin", "ort", "event", "staedte", "magazin", "termine"];
   // /presse ist ein sprechender Einstieg in denselben Inhalt
   if (request.method === "GET" && /^\/presse\/?$/.test(url.pathname)) {
     const dest = new URL(request.url);
@@ -597,13 +686,13 @@ async function handle(request, env, ctx) {
     // robots.txt & Co. kommen vom ASSETS-Binding als „text/plain“ ohne
     // Charset; public/_headers greift bei run_worker_first nicht zuverlässig
     // (Cloudflare wendet es nicht auf Worker-Antworten an) → hier ergänzen
-    const type = res.headers.get("content-type") || "";
-    if (/^text\/plain\s*$/i.test(type)) {
-      const out = new Response(res.body, res);
-      out.headers.set("content-type", "text/plain; charset=utf-8");
-      return out;
-    }
-    return res;
+    const plain = /^text\/plain\s*$/i.test(res.headers.get("content-type") || "");
+    const cacheControl = res.ok || res.status === 304 ? assetCacheControl(url, assetVersion(env)) : null;
+    if (!plain && !cacheControl) return res;
+    const out = new Response(res.body, res);
+    if (plain) out.headers.set("content-type", "text/plain; charset=utf-8");
+    if (cacheControl) out.headers.set("cache-control", cacheControl);
+    return out;
   }
   return new Response("Not found", { status: 404 });
 }

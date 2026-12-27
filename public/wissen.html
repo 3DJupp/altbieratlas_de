@@ -29,9 +29,8 @@
 <meta name="twitter:image" content="https://altbieratlas.de/og-image.png" />
 <meta name="twitter:image:alt" content="Altbieratlas — interaktive Karte des Altbiers" />
 
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Bitter:ital,wght@0,400;0,500;0,600;0,700;1,400&family=Public+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="preload" href="fonts/bitter-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="fonts/public-sans-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
 
 <link rel="stylesheet" href="styles.css" />
 <style>
@@ -259,7 +258,7 @@
         <h3 data-i18n="know.seasonsUpcoming">Die nächsten Sonderausschänke</h3>
         <ul id="season-events-list"></ul>
       </div>
-      <p style="margin-top:18px;color:var(--ink-soft)" data-i18n-html="know.seasonsCtaHtml">Du hast Alt auf einem Weihnachtsmarkt gefunden oder ein Sonderbier gesehen? <a href="/beitragen?typ=event">Termin melden</a></p>
+      <p style="margin-top:18px;color:var(--ink-soft)" data-i18n-html="know.seasonsCtaHtml">Du hast Alt auf einem Weihnachtsmarkt gefunden oder ein Sonderbier gesehen? <a href="/beitragen?typ=event">Termin melden</a> oder <a href="/termine">alle Termine ansehen</a></p>
     </div>
   </section>
 
@@ -278,7 +277,6 @@
 
 <script src="config.js"></script>
 <script src="i18n.js"></script>
-<script src="data.js"></script>
 <script src="api-client.js"></script>
 <script src="shell.js"></script>
 <script>

@@ -11,7 +11,7 @@
 #   --remote   Run against the remote D1 database (default: local)
 #
 # Environment:
-#   D1_DATABASE_NAME   Name of the D1 database (default: altbieratlas)
+#   D1_DATABASE_NAME   Name of the D1 database (default: DB, the binding in wrangler.toml)
 #
 # Examples:
 #   bash scripts/db-setup.sh              # local
@@ -20,7 +20,7 @@
 set -euo pipefail
 
 REMOTE_FLAG=""
-DB="${D1_DATABASE_NAME:-altbieratlas}"
+DB="${D1_DATABASE_NAME:-DB}"
 
 for arg in "$@"; do
   case "$arg" in

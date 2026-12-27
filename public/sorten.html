@@ -29,9 +29,8 @@
 <meta name="twitter:image" content="https://altbieratlas.de/og-image.png" />
 <meta name="twitter:image:alt" content="Altbieratlas — interaktive Karte des Altbiers" />
 
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Bitter:ital,wght@0,400;0,500;0,600;0,700;1,400&family=Public+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="preload" href="fonts/bitter-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="fonts/public-sans-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
 
 <link rel="stylesheet" href="styles.css" />
 <style>
@@ -82,7 +81,10 @@
   font-family: var(--font-ui); font-variant-numeric: tabular-nums; font-size: 11px; letter-spacing: 0.04em;
   color: var(--copper); text-decoration: none; border: none;
 }
+.spec-link-2 { margin-top: 0; padding-top: 4px; }
 .spec-link:hover { text-decoration: underline; }
+.spec-head h3 a { color: inherit; border: none; }
+.spec-head h3 a:hover { text-decoration: underline; }
 
 .facts-cards {
   display: grid; grid-template-columns: repeat(3, 1fr);
@@ -148,7 +150,6 @@
 
 <script src="config.js"></script>
 <script src="i18n.js"></script>
-<script src="data.js"></script>
 <script src="api-client.js"></script>
 <script src="shell.js"></script>
 <script>
@@ -170,14 +171,15 @@ function paintStyles() {
   grid.innerHTML = stylesCache.map((s) => `
     <article class="spec-card">
       <div class="spec-head" style="background: linear-gradient(135deg, ${color(s.color)}, ${color(s.color)}cc)">
-        <h3>${esc(s.name)}</h3>
+        <h3><a href="/sorten/${encodeURIComponent(s.id)}">${esc(s.name)}</a></h3>
         ${s.logoUrl ? `<img src="${esc(s.logoUrl)}" alt="" class="spec-logo" onerror="this.style.display='none'">` : ""}
       </div>
       <div class="spec-body">
         ${row("ABV", s.abv != null ? window.formatABV(s.abv) : null)}
         ${row("IBU", s.ibu)}
         <p class="spec-tasting">${esc((s.tasting && (s.tasting[lang] || s.tasting.de)) || "")}</p>
-        ${s.primaryBrewery ? `<a class="spec-link" href="/ort/${encodeURIComponent(s.primaryBrewery.id)}">→ ${esc(s.primaryBrewery.name)}</a>` : ""}
+        <a class="spec-link" href="/sorten/${encodeURIComponent(s.id)}">→ ${esc(window.t("style.details"))}</a>
+        ${s.primaryBrewery ? `<a class="spec-link spec-link-2" href="/ort/${encodeURIComponent(s.primaryBrewery.id)}">→ ${esc(s.primaryBrewery.name)}</a>` : ""}
       </div>
     </article>
   `).join("") || `<p style="color:var(--ink-muted);grid-column:1/-1">${window.t("know.empty")}</p>`;

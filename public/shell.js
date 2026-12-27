@@ -1,5 +1,7 @@
 // Altbieratlas — Shared layout (header, footer, cookie banner)
-// Jede Seite ruft renderShell() auf.
+// Jede Seite ruft renderShell() auf. Dieselben Links setzt src/shell.js schon
+// serverseitig ins HTML: Änderungen an Navigation oder Footer immer an beiden
+// Stellen (test/shell.test.mjs vergleicht sie).
 
 window.renderShell = function ({ activeNav }) {
   const cfg = window.ATLAS_CONFIG;
@@ -99,10 +101,13 @@ window.renderShell = function ({ activeNav }) {
   // Nur Städte mit mehr als einem aktiven Ort, höchstens fünf (die Liste kommt
   // nach Ortanzahl sortiert). Der Rest steckt hinter „Weitere“ → /staedte.
   const FOOTER_CITY_MAX = 5;
+  const ssrCities = document.getElementById("shell-cities")?.innerHTML || "";
   function renderCityRow() {
     const host = document.getElementById("shell-cities");
     if (!host) return;
     const cities = cfg.cities || [];
+    // Bis /api/config da ist: die Städte stehen lassen, die der Worker schon ins HTML gesetzt hat
+    if (!cities.length && ssrCities) { host.innerHTML = ssrCities; return; }
     const shown = cities.filter((c) => (c.current ?? c.count) > 1).slice(0, FOOTER_CITY_MAX);
     host.innerHTML = shown
       .map((c) => `<li><a href="/stadt/${encodeURIComponent(c.slug)}">${c.city}</a></li>`)
@@ -140,6 +145,7 @@ window.renderShell = function ({ activeNav }) {
             <ul>
               <li><a href="/wissen" data-i18n="know.title">Altbier-Wissen</a></li>
               <li><a href="/sorten" data-i18n="know.styles">Sorten</a></li>
+              <li><a href="/termine" data-i18n="nav.dates">Termine</a></li>
               <li><a href="/magazin" data-i18n="nav.magazine">Magazin</a></li>
               <li><a href="/ranglisten" data-i18n="nav.rankings">Ranglisten</a></li>
               <li><a href="/rivalen" data-i18n="nav.rivals">Rivalen</a></li>
@@ -359,6 +365,29 @@ window.atlasLogoBackdrop = function (img) {
 };
 
 // ---- Vergleiche ---------------------------------------------------
+// Jüngste Meldung je Ort für eine Größe: Map Orts-ID → Preis. Dieselbe Regel wie
+// pricedAt() in src/seo.js, damit Durchschnitte im Browser und im Server-HTML
+// gleich sind. prices kommt aus /api/prices (jüngste zuerst).
+window.atlasLatestPrices = function (prices, size) {
+  const out = new Map();
+  (prices || []).forEach((p) => {
+    const n = parseFloat(String(p.size).replace(",", ".").replace(/\s*l$/i, ""));
+    if (Math.abs(n - size) >= 0.001) return;
+    const cur = out.get(p.breweryId);
+    if (!cur || p.date > cur.date) out.set(p.breweryId, p);
+  });
+  out.forEach((p, id) => { if (!window.atlasPriceIsFresh(p)) out.delete(id); });
+  return out;
+};
+
+// In Vergleichen zählen nur Meldungen der letzten drei Jahre (wie isFreshPrice()
+// in src/utils.js); auf der Ortsseite bleiben ältere mit Datum sichtbar.
+window.atlasPriceIsFresh = function (p) {
+  const d = new Date();
+  d.setUTCFullYear(d.getUTCFullYear() - 3);
+  return !!p && String(p.date || "").slice(0, 10) >= d.toISOString().slice(0, 10);
+};
+
 // Reine Brauereien (Typ „brewery“) schenken nicht aus: Ihre Preise sind keine
 // Glaspreise. Sie fehlen deshalb in Ranglisten, Durchschnitten und „Preis gesucht“.
 // Gleiche Regel im Worker: inComparisons() in src/utils.js.
