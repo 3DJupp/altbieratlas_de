@@ -3364,6 +3364,7 @@ async function loadPricesTab() {
         <td>${admEsc(p.source || "—")}</td>
         <td>${admStatus(p.status)}</td>
         <td class="actions">
+          ${p.status === "pending" ? `<button class="btn btn-approve" data-act="approve-price">${t("admin.approve")}</button>` : ""}
           <button class="btn" data-act="edit-price">${t("admin.actionEdit")}</button>
           <button class="btn btn-reject" data-act="delete-price">${t("admin.actionDelete")}</button>
         </td>
@@ -3373,6 +3374,15 @@ async function loadPricesTab() {
     tbody.querySelectorAll("tr[data-price-id]").forEach((row) => {
       const id = row.dataset.priceId;
       row.querySelector("button[data-act='edit-price']").addEventListener("click", () => openPriceEditDialog(id, row));
+      row.querySelector("button[data-act='approve-price']")?.addEventListener("click", async (e) => {
+        try {
+          await window.AtlasAPI.admin.updatePrice(id, { status: "approved" });
+          row.dataset.status = "approved";
+          row.querySelector("td:nth-child(7)").innerHTML = admStatus("approved");
+          e.target.remove();
+          loadDashboard();
+        } catch (err) { alert(t("admin.approveError") + err.message); }
+      });
       row.querySelector("button[data-act='delete-price']").addEventListener("click", async () => {
         if (!confirm(t("admin.confirmDeletePrice"))) return;
         try {
