@@ -1,0 +1,235 @@
+<!doctype html>
+<html lang="de" data-theme="light">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+<link rel="alternate icon" href="/favicon-32.png" sizes="32x32" type="image/png" />
+<link rel="apple-touch-icon" href="/apple-touch-icon.png" sizes="180x180" />
+<link rel="manifest" href="/manifest.webmanifest" />
+<meta name="theme-color" content="#b57a3a" />
+<title>Altbier-Sorte · Altbieratlas</title>
+<meta name="description" content="Eine Altbier-Sorte mit Alkohol, Bittere, Geschmack und allen Orten, die sie führen." />
+<link rel="canonical" href="https://altbieratlas.de/sorten" />
+<meta property="og:type" content="website" />
+<meta property="og:site_name" content="Altbieratlas" />
+<meta property="og:title" content="Altbier-Sorte · Altbieratlas" />
+<meta property="og:description" content="Eine Altbier-Sorte mit Alkohol, Bittere, Geschmack und allen Orten, die sie führen." />
+<meta property="og:url" content="https://altbieratlas.de/sorten" />
+<meta property="og:image" content="https://altbieratlas.de/og-image.png" />
+<meta property="og:image:width" content="1200" />
+<meta property="og:image:height" content="630" />
+<meta property="og:image:alt" content="Altbieratlas — interaktive Karte des Altbiers" />
+<meta property="og:locale" content="de_DE" />
+<meta property="og:locale:alternate" content="en_US" />
+<meta property="og:logo" content="https://altbieratlas.de/icon-192.png" />
+<meta name="twitter:card" content="summary_large_image" />
+<meta name="twitter:title" content="Altbier-Sorte · Altbieratlas" />
+<meta name="twitter:description" content="Eine Altbier-Sorte mit Alkohol, Bittere, Geschmack und allen Orten, die sie führen." />
+<meta name="twitter:image" content="https://altbieratlas.de/og-image.png" />
+<meta name="twitter:image:alt" content="Altbieratlas — interaktive Karte des Altbiers" />
+
+<link rel="preload" href="/fonts/bitter-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="/fonts/public-sans-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
+
+<link rel="stylesheet" href="/styles.css" />
+<style>
+.st-hero { padding: 40px 0 30px; border-bottom: 1px solid var(--rule); }
+.breadcrumb {
+  display: flex; gap: 8px; flex-wrap: wrap;
+  font-family: var(--font-ui); font-size: 11px; letter-spacing: 0.06em; text-transform: uppercase;
+  color: var(--ink-muted); margin-bottom: 14px;
+}
+.breadcrumb a { border: none; color: var(--ink-muted); }
+.breadcrumb a:hover { color: var(--copper); }
+.st-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 24px; }
+.st-head h1 { font-size: clamp(2rem, 5vw, 3.2rem); font-weight: 500; overflow-wrap: anywhere; }
+.st-intro { color: var(--ink-soft); font-size: 18px; line-height: 1.65; max-width: 62ch; margin-top: 14px; }
+.st-logo { flex-shrink: 0; }
+.st-logo img { width: 84px; height: 84px; object-fit: contain; border-radius: 6px; }
+.stats-strip { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 14px; margin-top: 26px; }
+.stat { background: var(--bg-card); border: 1px solid var(--rule); border-radius: var(--radius-lg); padding: 18px 20px; }
+.stat .label { font-family: var(--font-ui); font-size: 11px; letter-spacing: 0.1em; text-transform: uppercase; color: var(--ink-muted); }
+.stat .val { font-family: var(--font-display); font-size: 28px; color: var(--copper); font-weight: 500; margin-top: 4px; letter-spacing: -0.02em; }
+.st-main { padding-top: 32px; padding-bottom: 60px; }
+.st-main section { margin-bottom: 38px; max-width: 760px; }
+.st-main h2 { font-size: 1.5rem; font-weight: 500; margin-bottom: 12px; }
+.st-main p { color: var(--ink-soft); line-height: 1.65; margin: 0 0 12px; }
+.st-table { width: 100%; border-collapse: collapse; }
+.st-table td { padding: 12px 12px 12px 0; border-bottom: 1px solid var(--rule); vertical-align: top; }
+.st-table .pr { text-align: right; padding-right: 0; white-space: nowrap; color: var(--copper); font-weight: 500; font-variant-numeric: tabular-nums; }
+.st-table .pr.none { color: var(--ink-muted); font-weight: 400; font-size: 13px; }
+.st-table .sub { display: block; font-size: 12px; color: var(--ink-muted); font-weight: 400; margin-top: 2px; }
+.st-note { font-size: 13px; }
+.st-actions { display: flex; gap: 10px; flex-wrap: wrap; }
+@media (max-width: 600px) { .st-logo img { width: 56px; height: 56px; } }
+</style>
+</head>
+<body>
+<div class="page">
+  <div id="shell-banner" hidden></div>
+  <div id="shell-header"></div>
+
+  <section class="st-hero">
+    <div class="container">
+      <nav class="breadcrumb" aria-label="Breadcrumb">
+        <a href="/">Altbieratlas</a>
+        <span>&#x203A;</span>
+        <a href="/sorten" data-i18n="nav.styles">Sorten</a>
+        <span>&#x203A;</span>
+        <span id="st-crumb"></span>
+      </nav>
+      <div class="st-head">
+        <div>
+          <h1 id="st-title">&#x2026;</h1>
+          <p class="st-intro" id="st-intro"></p>
+        </div>
+        <div class="st-logo" id="st-logo" hidden></div>
+      </div>
+      <div class="stats-strip" id="st-stats"></div>
+    </div>
+  </section>
+
+  <main class="container st-main">
+    <section id="st-taste-section" hidden>
+      <h2 data-i18n="style.tasteTitle">So schmeckt es</h2>
+      <p id="st-tasting" hidden></p>
+      <p id="st-bitter" hidden></p>
+    </section>
+
+    <section id="st-venues-section" hidden>
+      <h2 data-i18n="style.venuesTitle">Wo es das gibt</h2>
+      <table class="st-table"><tbody id="st-venues"></tbody></table>
+      <p class="st-note" style="margin-top:14px" data-i18n="style.priceNote">Gezeigt wird die jüngste Meldung je Ort. Preise kommen aus der Community und können veralten.</p>
+    </section>
+
+    <section id="st-same-section" hidden>
+      <h2 data-i18n="style.sameTitle">Mehr aus derselben Brauerei</h2>
+      <div class="city-links" id="st-same"></div>
+    </section>
+
+    <section id="st-similar-section" hidden>
+      <h2 data-i18n="style.similarTitle">Ähnlich bei Alkohol und Bittere</h2>
+      <div class="city-links" id="st-similar"></div>
+    </section>
+
+    <section>
+      <h2 data-i18n="style.helpTitle">Woanders getrunken?</h2>
+      <p data-i18n="style.helpBody">Fehlt ein Ort oder stimmt ein Preis nicht mehr? Eine Meldung dauert keine Minute und geht ohne Anmeldung.</p>
+      <div class="st-actions">
+        <a class="btn btn-primary" href="/beitragen?typ=preis" data-i18n="contrib.type.price">Preis melden</a>
+        <a class="btn btn-ghost" href="/sorten" data-i18n="style.allStyles">Alle Sorten</a>
+      </div>
+    </section>
+    <p class="st-note" data-i18n="style.legal">Markennamen und Logos gehören den jeweiligen Brauereien und dienen nur zur Identifikation.</p>
+  </main>
+
+  <div id="shell-footer"></div>
+  <div id="shell-cookie"></div>
+</div>
+
+<script src="/config.js"></script>
+<script src="/i18n.js"></script>
+<script src="/api-client.js"></script>
+<script src="/shell.js"></script>
+<script>
+renderShell({ activeNav: "styles" });
+
+// ID aus /sorten/<id>; im Mock-Modus (Datei direkt geöffnet) aus ?id=
+const styleId = (() => {
+  const m = location.pathname.match(/^\/sorten\/([^/]+)\/?$/);
+  if (m) { try { return decodeURIComponent(m[1]); } catch { return null; } }
+  return new URLSearchParams(location.search).get("id");
+})();
+// Hat der Worker die Seite gerendert, steht die deutsche Fassung samt Titel schon da
+const isSsr = !!document.querySelector('script[type="application/ld+json"]');
+const ssrTitle = document.title;
+let styleData = null;
+
+function esc(s) {
+  return String(s == null ? "" : s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+}
+// Platzhalter {name} in Übersetzungen ersetzen
+function fillKey(key, vars) {
+  return window.t(key).replace(/\{(\w+)\}/g, (m, k) => (k in vars ? vars[k] : m));
+}
+
+// Gegenstück zu introDe() in src/styles.js
+function introText({ style, venues, stats }) {
+  const out = [];
+  if (style.primaryBrewery) out.push(fillKey(style.primaryBrewery.isHistorical ? "style.introPast" : "style.introHome", { name: style.name, place: style.primaryBrewery.name, city: style.primaryBrewery.city }));
+  if (venues.length || !style.primaryBrewery?.isHistorical) out.push(fillKey(venues.length > 1 ? "style.introMany" : venues.length ? "style.introOne" : "style.introNone", { n: venues.length }));
+  const first = venues.find((v) => window.atlasPriceIsFresh(v.price));
+  if (stats.priced > 1) {
+    out.push(fillKey("style.introAvg", {
+      size: window.formatSize("0.25"), avg: window.formatEuro(stats.avgPrice025), place: first.name, price: window.formatEuro(first.price.price),
+    }));
+  } else if (first) {
+    out.push(fillKey("style.introPrice", { size: window.formatSize(String(first.price.size)), place: first.name, price: window.formatEuro(first.price.price) }));
+  }
+  return out.join(" ");
+}
+
+function bitterText({ style, stats }) {
+  if (style.ibu == null || stats.avgIbu == null) return "";
+  const diff = style.ibu - stats.avgIbu;
+  return fillKey(Math.abs(diff) < 5 ? "style.bitterSame" : diff > 0 ? "style.bitterMore" : "style.bitterLess", { ibu: style.ibu, avg: stats.avgIbu });
+}
+
+function paintStyle() {
+  if (!styleData) return;
+  const { style, venues, stats, sameBrewery, similar } = styleData;
+  const lang = window.__atlasLang || "de";
+  const pick = (o) => (o && (o[lang] || o.de)) || "";
+  const el = (id) => document.getElementById(id);
+  const put = (id, html, section) => {
+    el(id).innerHTML = html;
+    el(id).hidden = !html;
+    if (section) el(section).hidden = !html;
+  };
+  // Der deutsche Titel des Servers ist ausführlicher und bleibt stehen
+  document.title = isSsr && lang === "de" ? ssrTitle : window.atlasTitle(style.name);
+  el("st-crumb").textContent = style.name;
+  el("st-title").textContent = style.name;
+  el("st-intro").textContent = introText(styleData);
+  put("st-logo", style.logoUrl ? `<img src="${esc(style.logoUrl)}" alt="Logo ${esc(style.name)}" width="84" height="84" onerror="this.parentNode.hidden=true">` : "");
+  const stat = (key, value) => (value == null ? "" : `<div class="stat"><div class="label">${esc(window.t(key))}</div><div class="val">${esc(value)}</div></div>`);
+  el("st-stats").innerHTML = stat("style.abv", style.abv != null ? window.formatABV(style.abv) : null)
+    + stat("style.ibu", style.ibu != null ? `${style.ibu} IBU` : null)
+    + (stats.avgPrice025 != null ? `<div class="stat"><div class="label">Ø ${esc(window.formatSize("0.25"))}</div><div class="val">${esc(window.formatEuro(stats.avgPrice025))}</div></div>` : "")
+    + stat("style.venueCount", venues.length);
+  put("st-tasting", esc(pick(style.tasting)));
+  put("st-bitter", esc(bitterText(styleData)));
+  el("st-taste-section").hidden = el("st-tasting").hidden && el("st-bitter").hidden;
+  put("st-venues", venues.map((v) => `<tr><td><a href="/ort/${encodeURIComponent(v.id)}">${esc(v.name)}</a>`
+    + `<span class="sub">${esc(pick(v.typeLabel))} · ${esc(v.city)}</span></td>`
+    + (v.price
+      ? `<td class="pr">${esc(window.formatEuro(v.price.price))}<span class="sub">${esc(window.formatSize(String(v.price.size)))} · ${esc(window.formatDate(v.price.date))}</span></td>`
+      : `<td class="pr none">${esc(window.t("style.noPrice"))}</td>`) + "</tr>").join(""), "st-venues-section");
+  const chips = (list) => (list || []).map((x) => `<a href="/sorten/${encodeURIComponent(x.id)}">${esc(x.name)}</a>`).join("");
+  put("st-same", chips(sameBrewery), "st-same-section");
+  put("st-similar", chips(similar), "st-similar-section");
+}
+
+let styleLoading = null;
+function loadStyleData() {
+  return (styleLoading ||= window.AtlasAPI.getStyle(styleId).then((r) => {
+    if (!r || r.error || !r.style) throw new Error("not-found");
+    styleData = r;
+    paintStyle();
+  }).catch((e) => {
+    styleLoading = null;
+    console.error("[sorte]", e);
+    if (!isSsr) document.getElementById("st-title").textContent = window.t("style.notFound");
+  }));
+}
+// Deutsch und schon vom Worker gerendert: nichts nachladen
+const refreshStyle = () => {
+  if (styleData) paintStyle();
+  else if (styleId && (!isSsr || window.__atlasLang !== "de")) loadStyleData();
+};
+refreshStyle();
+document.addEventListener("atlas:lang-changed", refreshStyle);
+</script>
+</body>
+</html>

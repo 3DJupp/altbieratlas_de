@@ -2,7 +2,7 @@
 // Altbieratlas — Worker-Utilities
 // ============================================================
 
-export const APP_VERSION = "0.18.0";
+export const APP_VERSION = "0.19.0";
 
 import { mapsLink } from "./googlePlaces.js";
 
@@ -13,6 +13,18 @@ export const JSON_HEADERS = { "content-type": "application/json; charset=utf-8" 
 // window.atlasInComparisons() in public/shell.js.
 export const NON_SERVING_TYPES = ["brewery"];
 export const inComparisons = (v) => !!v && !NON_SERVING_TYPES.includes(v.type);
+
+// Preisvergleiche (Ranglisten, Durchschnitte, „günstigstes Alt“) zählen nur
+// Meldungen der letzten drei Jahre, sonst gewinnt der Preis von damals. Auf der
+// Ortsseite bleibt eine ältere Meldung mit Datum sichtbar, und der Ort steht unter
+// „Preis gesucht“. Gleiche Regel im Browser: window.atlasPriceIsFresh() in shell.js.
+export const PRICE_MAX_AGE_YEARS = 3;
+export function priceCutoff(now = new Date()) {
+  const d = new Date(now);
+  d.setUTCFullYear(d.getUTCFullYear() - PRICE_MAX_AGE_YEARS);
+  return d.toISOString().slice(0, 10);
+}
+export const isFreshPrice = (p, now) => !!p && String(p.date || "").slice(0, 10) >= priceCutoff(now);
 
 // WHERE-Bedingung für öffentlich sichtbare Sorten (Tabellen-Alias s). Hängt eine
 // Sorte an Orten (Primär-Ort oder brewery_styles), braucht mindestens einer davon

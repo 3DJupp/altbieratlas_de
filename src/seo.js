@@ -10,10 +10,12 @@
 
 import {
   escHtml, fmtSizeDe, fmtDateDe, sizeNum, sameSlot,
-  citySlug, cityIndex, PAGE_DATES,
+  citySlug, cityIndex, PAGE_DATES, fmtEventRangeDe,
 } from "./routes.js";
-import { siteConfig, STYLE_PUBLIC_SQL, inComparisons, formatEuro } from "./utils.js";
+import { siteConfig, STYLE_PUBLIC_SQL, inComparisons, isFreshPrice, formatEuro } from "./utils.js";
 import { POST_PUBLIC_SQL, plainText } from "./posts.js";
+import { indexableStyles } from "./styles.js";
+import { berlinToday } from "./termine.js";
 
 const SITE = "https://altbieratlas.de";
 // Datenlizenz der Preismeldungen — als URL, wie Google sie im Dataset-Feld
@@ -56,7 +58,7 @@ async function loadVenues(env) {
     env.DB.prepare(
       `SELECT p.brewery_id, p.date, p.size, p.price, s.name AS style_name
        FROM prices p LEFT JOIN styles s ON s.id = p.style_id
-       WHERE p.status = 'approved' ORDER BY p.date DESC`
+       WHERE p.status = 'approved' ORDER BY p.date DESC, p.price ASC`
     ).all(),
     env.DB.prepare(
       `SELECT bs.brewery_id, s.name, s.abv
@@ -79,13 +81,17 @@ async function loadVenues(env) {
   return { venues: [...byId.values()], priceCount };
 }
 
+// Glasgrößen ohne SITE_CONFIG.priceSizes, wie in public/config.js
+const DEFAULT_PRICE_SIZES = [0.2, 0.25, 0.4, 0.5];
+
 // Jüngste Meldung je Ort für eine Größe (Standard 0,25 l), aufsteigend nach Preis.
-// Reine Brauereien zählen nicht mit (siehe inComparisons()).
+// Reine Brauereien und Meldungen älter als drei Jahre zählen nicht mit
+// (siehe inComparisons() und isFreshPrice()).
 function pricedAt(venues, size = 0.25) {
   return venues
     .filter(inComparisons)
     .map((v) => ({ v, p: v.latest.find((x) => Math.abs(x.size - size) < 0.001) }))
-    .filter((x) => x.p)
+    .filter((x) => isFreshPrice(x.p))
     .sort((a, b) => a.p.price - b.p.price);
 }
 
@@ -137,7 +143,7 @@ function breadcrumb(items) {
 // GET /llms.txt — kompakter, verlinkter Überblick für Sprachmodelle.
 export async function llmsTxt(req, env) {
   const base = new URL(req.url).origin;
-  let venues = [], priceCount = 0, cities = {}, posts = [];
+  let venues = [], priceCount = 0, cities = {}, posts = [], stylePages = [];
   try {
     ({ venues, priceCount } = await loadVenues(env));
     cities = await cityIndex(env);
@@ -145,6 +151,7 @@ export async function llmsTxt(req, env) {
       `SELECT id, title_de, teaser_de, body_de, published_at FROM posts WHERE ${POST_PUBLIC_SQL}
        ORDER BY published_at DESC LIMIT 30`
     ).all().catch(() => ({ results: [] }))).results || [];
+    stylePages = await indexableStyles(env);
   } catch { /* ohne DB: nur statischer Teil */ }
   const postLines = posts.map((p) => {
     const t = plainText(p.teaser_de || p.body_de);
@@ -179,6 +186,7 @@ English: Altbieratlas is a community-maintained map of Altbier, the top-fermente
 - [Ranglisten](${base}/ranglisten): Wo Altbier am günstigsten und am teuersten ist, Preisvergleich je Glasgröße
 - [Wissen](${base}/wissen): Geschichte des Altbiers, Köbes-Kultur und Brauhaus-Glossar
 - [Sorten](${base}/sorten): Alle Altbier-Sorten mit Alkoholgehalt, Bittere und Geschmack
+- [Termine](${base}/termine): Kommende Altbier-Termine, feste Tage im Jahr (Sticke, Latzenbier) und vergangene Termine
 - [Alt vs. Kölsch](${base}/rivalen): Das Rheinderby zwischen Düsseldorf und Köln, Fakten und Abstimmung
 - [Städte](${base}/staedte): Übersicht aller Städte mit Altbier-Orten im Atlas
 - [Magazin](${base}/magazin): Artikel zu Saison, Sonderbieren, Veränderungen in der Altbier-Szene und Auswertungen der Preisdaten
@@ -188,7 +196,8 @@ English: Altbieratlas is a community-maintained map of Altbier, the top-fermente
 ## Altbier nach Stadt
 
 ${cityLines.join("\n") || "- (derzeit nicht verfügbar)"}
-${postLines.length ? `\n## Magazin\n\n${postLines.join("\n")}\n` : ""}
+${stylePages.length ? `\n## Einzelne Sorten\n\n${stylePages.map((s) =>
+    `- [${oneLine(s.name)}](${base}/sorten/${encodeURIComponent(s.id)}): ${s.venues.length === 1 ? "ein Ort" : `${s.venues.length} Orte`}`).join("\n")}\n` : ""}${postLines.length ? `\n## Magazin\n\n${postLines.join("\n")}\n` : ""}
 ## Daten
 
 - [Vollständiger Datenauszug](${base}/llms-full.txt): Alle Orte mit Adresse, Sorten und jüngsten Preisen, dazu Sorten, Glossar und Termine als Markdown
@@ -212,7 +221,7 @@ export async function llmsFullTxt(req, env) {
     const [data, sRes, gRes, eRes] = await Promise.all([
       loadVenues(env),
       env.DB.prepare(
-        `SELECT s.name, s.abv, s.ibu, s.tasting_de, b.id AS bid, b.name AS bname
+        `SELECT s.id, s.name, s.abv, s.ibu, s.tasting_de, b.id AS bid, b.name AS bname
          FROM styles s LEFT JOIN breweries b ON b.id = s.primary_brewery_id AND b.status = 'approved'
          WHERE ${STYLE_PUBLIC_SQL}
          ORDER BY s.name`
@@ -241,7 +250,7 @@ export async function llmsFullTxt(req, env) {
 
 > Gemeinschaftlich gepflegte Karte des Altbiers mit Orten, Preisen, Sorten, Glossar und Terminen. Quelle: ${base}/ · Stand: ${today}
 
-Preise sind Meldungen der Community mit Datum und können veralten. Beim Zitieren bitte „Altbieratlas (altbieratlas.de)“ und das Meldedatum nennen. Die Daten stehen unter ${LICENSE_NAME} (${LICENSE_URL}): Weiterverwendung mit Namensnennung, Bearbeitungen unter derselben Lizenz. Detailseite je Ort: ${base}/ort/<id>, Übersicht je Stadt: ${base}/stadt/<slug>.
+Preise sind Meldungen der Community mit Datum und können veralten. Beim Zitieren bitte „Altbieratlas (altbieratlas.de)“ und das Meldedatum nennen. Die Daten stehen unter ${LICENSE_NAME} (${LICENSE_URL}): Weiterverwendung mit Namensnennung, Bearbeitungen unter derselben Lizenz. Detailseite je Ort: ${base}/ort/<id>, Übersicht je Stadt: ${base}/stadt/<slug>, je Sorte: ${base}/sorten/<id>.
 
 ## Was ist Altbier?
 
@@ -304,6 +313,7 @@ ${priced.length ? `- Teuerstes 0,25 l: ${priced.at(-1).v.name} (${priced.at(-1).
         s.abv != null ? `${String(s.abv).replace(".", ",")} % vol` : null,
         s.ibu != null ? `${s.ibu} IBU` : null,
         s.bname ? `Brauerei: ${s.bname} (${base}/ort/${encodeURIComponent(s.bid)})` : null,
+        `Seite: ${base}/sorten/${encodeURIComponent(s.id)}`,
       ].filter(Boolean).join(", ");
       return `- **${s.name}**${facts ? ` (${facts})` : ""}${s.tasting_de ? `: ${oneLine(s.tasting_de)}` : ""}`;
     }).join("\n"));
@@ -345,12 +355,19 @@ function textResponse(txt) {
 // KI-Bots ohne JavaScript sahen bisher nur „—". Jetzt stehen Kennzahlen und
 // die Preis-Top-5 schon im HTML, das Client-Script überschreibt sie.
 export async function serveIndex(req, env) {
-  const [assetRes, data] = await Promise.all([
+  const [assetRes, data, eRes] = await Promise.all([
     fetchAsset(req, env, "/index.html"),
     loadVenues(env),
+    env.DB.prepare(
+      `SELECT e.id, e.title_de, e.title_en, e.date, e.end_date, e.time, e.location, e.description_de,
+              b.name AS bname, b.city AS bcity
+       FROM events e LEFT JOIN breweries b ON b.id = e.brewery_id AND b.status = 'approved'
+       WHERE e.status = 'approved' AND COALESCE(e.end_date, e.date) >= ? ORDER BY e.date, e.time LIMIT 6`
+    ).bind(berlinToday()).all().catch(() => ({ results: [] })),
   ]);
   if (!assetRes.ok) return assetRes;
   const { venues, priceCount } = data;
+  const events = eRes.results || [];
   const priced = pricedAt(venues);
   const avg025 = avg(priced.map((x) => x.p.price));
 
@@ -373,6 +390,15 @@ export async function serveIndex(req, env) {
   };
   fill("rank-cheapest", priced.slice(0, 5));
   fill("rank-priciest", [...priced].reverse().slice(0, 5));
+  if (events.length) {
+    html = html.replace('<div class="event-grid" id="event-grid"></div>', () => `<div class="event-grid" id="event-grid">${events.map((e) => `
+      <article class="card event-card">
+        <div class="event-date">${escHtml(fmtEventRangeDe(e.date, e.end_date))}${e.time ? ` · ${escHtml(String(e.time).slice(0, 5))} Uhr` : ""}</div>
+        <a class="event-title" href="/event?id=${escHtml(encodeURIComponent(e.id))}">${escHtml(e.title_de || e.title_en)}</a>
+        <p class="event-desc">${escHtml(e.description_de || "")}</p>
+        <div class="event-card-foot"><span class="event-loc">${escHtml(e.bname ? `@ ${[e.bname, e.bcity].filter(Boolean).join(" · ")}` : e.location ? `@ ${e.location}` : "")}</span></div>
+      </article>`).join("")}</div>`);
+  }
 
   if (avg025) {
     html = html.replace(/(<div class="ticker-value mono" id="avg-price">)—(<\/div>)/,
@@ -428,11 +454,22 @@ export async function serveRanglisten(req, env) {
   html = html.replace(/(<div class="val" id="st-br">)—(<\/div>)/, (m, a, b) => `${a}${venues.length}${b}`);
   html = html.replace(/(<div class="val" id="st-pr">)—(<\/div>)/, (m, a, b) => `${a}${priceCount}${b}`);
 
+  // Ø je Glasgröße wie renderStats() in ranglisten.html, damit nichts nachrutscht
+  const sizes = siteConfig(env).priceSizes;
+  const avgBoxes = (Array.isArray(sizes) && sizes.length ? sizes : DEFAULT_PRICE_SIZES)
+    .map((s) => [s, avg(pricedAt(venues, Number(s)).map((x) => x.p.price))]).filter(([, a]) => a)
+    .map(([s, a]) => `<div class="stat stat-price-avg"><div class="label">Ø ${escHtml(fmtSizeDe(s))}</div>`
+      + `<div class="val">${escHtml(formatEuro(a))}</div><div class="meta">jüngste Meldung je Ort</div></div>`);
+  if (avgBoxes.length) {
+    html = html.replace('<div class="stats-strip" id="stats-strip">',
+      () => `<div class="stats-strip" id="stats-strip" style="--stat-cols:${avgBoxes.length + 2}">${avgBoxes.join("")}`);
+  }
+
   if (priced.length) {
     // Max. ~160 Zeichen: der Schlusssatz fällt weg, wenn der Ortsname lang ist
     const core = `Wo ist Altbier am günstigsten? ${priced.length} Orte im Preisvergleich: 0,25 l Alt ab ` +
       `${formatEuro(priced[0].p.price)} bei ${priced[0].v.name}, im Schnitt ${formatEuro(avg025)}.`;
-    const full = `${core} Aktuelle Preise aus Community-Meldungen.`;
+    const full = `${core} Preise aus Community-Meldungen.`;
     html = setMetaDescription(html, full.length <= 160 ? full : core);
   }
 
@@ -547,7 +584,7 @@ export async function serveSorten(req, env) {
   const [assetRes, sRes] = await Promise.all([
     fetchAsset(req, env, "/sorten.html"),
     env.DB.prepare(
-      `SELECT s.name, s.abv, s.ibu, s.color, s.tasting_de, s.logo_key,
+      `SELECT s.id, s.name, s.abv, s.ibu, s.color, s.tasting_de, s.logo_key,
               b.id AS bid, b.name AS bname
        FROM styles s LEFT JOIN breweries b ON b.id = s.primary_brewery_id AND b.status = 'approved'
        WHERE ${STYLE_PUBLIC_SQL}
@@ -567,14 +604,15 @@ export async function serveSorten(req, env) {
     const cards = styles.map((s) => `
     <article class="spec-card">
       <div class="spec-head" style="background: linear-gradient(135deg, ${color(s.color)}, ${color(s.color)}cc)">
-        <h3>${escHtml(s.name)}</h3>
+        <h3><a href="/sorten/${escHtml(encodeURIComponent(s.id))}">${escHtml(s.name)}</a></h3>
         ${s.logo_key ? `<img src="/logos/${escHtml(s.logo_key)}" alt="" class="spec-logo">` : ""}
       </div>
       <div class="spec-body">
         ${specRow("ABV", s.abv != null ? `${Number(s.abv).toFixed(1).replace(".", ",")} %` : null)}
         ${specRow("IBU", s.ibu)}
         <p class="spec-tasting">${escHtml(s.tasting_de || "")}</p>
-        ${s.bid ? `<a class="spec-link" href="/ort/${escHtml(encodeURIComponent(s.bid))}">→ ${escHtml(s.bname)}</a>` : ""}
+        <a class="spec-link" href="/sorten/${escHtml(encodeURIComponent(s.id))}">→ Preise &amp; Orte</a>
+        ${s.bid ? `<a class="spec-link spec-link-2" href="/ort/${escHtml(encodeURIComponent(s.bid))}">→ ${escHtml(s.bname)}</a>` : ""}
       </div>
     </article>`).join("");
     html = html.replace(
@@ -607,7 +645,7 @@ export async function serveSorten(req, env) {
             "numberOfItems": styles.length,
             "itemListElement": styles.map((s, i) => ({
               "@type": "ListItem", "position": i + 1, "name": s.name,
-              ...(s.bid ? { "url": `${SITE}/ort/${encodeURIComponent(s.bid)}` } : {}),
+              "url": `${SITE}/sorten/${encodeURIComponent(s.id)}`,
             })),
           },
         } : {}),
@@ -776,6 +814,12 @@ async function submitChanged(env, key, host, since, until = null) {
     urls.add(`${base}/ort/${encodeURIComponent(b.id)}`);
     const slug = citySlug(b.city);
     if (slug && cities[slug]) urls.add(`${base}/stadt/${slug}`);
+  }
+  // Preise und Ausschank der betroffenen Orte stehen auch auf den Sortenseiten
+  if (breweries.length) {
+    const changed = new Set(breweries.map((b) => b.id));
+    const styles = await indexableStyles(env).catch(() => []);
+    for (const s of styles) if (s.venues.some((v) => changed.has(v))) urls.add(`${base}/sorten/${encodeURIComponent(s.id)}`);
   }
   for (const e of events) urls.add(`${base}/event?id=${encodeURIComponent(e.id)}`);
   for (const p of posts) urls.add(`${base}/magazin/${encodeURIComponent(p.id)}`);

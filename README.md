@@ -1,4 +1,4 @@
-# Altbieratlas · v0.18.0
+# Altbieratlas · v0.19.0
 
 Die interaktive Karte des Altbiers — betrieben als **Cloudflare Worker + D1**.
 
@@ -14,6 +14,9 @@ altbieratlas/
 │   ├── hours.js             # Öffnungszeiten: Format, Prüfung, Google-Umrechnung, JSON-LD
 │   ├── offers.js            # Aktionen und Coupons: Prüfung und öffentliche Form
 │   ├── posts.js             # Magazin: Text-Auszeichnung, API, SSR für /magazin und /magazin/<slug>
+│   ├── shell.js             # Header/Footer im Server-HTML, Asset-Versionen (?v=), Cache-Dauer
+│   ├── styles.js            # Sortenseiten (/sorten/<id>, /api/styles/:id)
+│   ├── termine.js           # Terminseite (/termine)
 │   └── utils.js             # PBKDF2, Turnstile, Rate-Limit, E-Mail
 ├── public/
 │   ├── index.html           # Landing + Karte (Leaflet)
@@ -22,6 +25,8 @@ altbieratlas/
 │   ├── ranglisten.html      # Preis-Ranglisten
 │   ├── wissen.html          # Geschichte, Köbes-Kultur, Jahreslauf, Glossar
 │   ├── sorten.html          # Alle Altbier-Sorten (ABV, IBU, Geschmack)
+│   ├── sorte.html           # Vorlage einer Sorte (/sorten/<id>, SSR)
+│   ├── termine.html         # Kommende, feste und vergangene Termine (/termine, SSR)
 │   ├── rivalen.html         # Alt vs. Kölsch — Das Rheinderby
 │   ├── stadt.html           # Stadt-Landingpage (SSR, Slugs kommen aus D1)
 │   ├── staedte.html         # Übersicht aller Städte (/staedte, SSR-Liste)
@@ -37,7 +42,9 @@ altbieratlas/
 │   ├── i18n.js              # DE/EN
 │   ├── shell.js             # Header / Footer / Cookie-Banner
 │   ├── styles.css
-│   ├── data.js              # Seed-Daten für Mock-Fallback
+│   ├── data.js              # Seed-Daten, nur im Mock-Modus nachgeladen
+│   ├── fonts/               # Bitter und Public Sans (WOFF2, OFL), selbst ausgeliefert
+│   ├── vendor/              # Leaflet, selbst ausgeliefert (Version im Ordnernamen)
 │   ├── manifest.webmanifest # PWA-Manifest
 │   ├── robots.txt
 │   ├── _headers             # Charset für robots.txt (Worker setzt es zusätzlich selbst)
@@ -582,9 +589,9 @@ ergänzt. Dieselbe Regel gilt für Admin-Eingaben und noch einmal bei der Ausgab
 ### Moderations-Dashboard (`/admin`)
 - **Übersicht** — Statistiken, neueste offene Beiträge und **fehlende Übersetzungen** (alle Orte, Sorten, Events, Event-Biere, Glossar-Einträge und Typen mit leerem DE- oder EN-Text; Orte öffnen direkt den Bearbeiten-Dialog)
 - **Beiträge** — Approve / Reject mit optionaler Notiz; beim Freigeben eines neuen Orts sucht das Panel automatisch die Google Place ID und zeigt sie als Vorschlag (gespeichert wird nur per Klick). Beiträge zu einem bestehenden Ort (Preis, Sorte, Korrektur, Event) verlinken den Ort und springen per „Ort bearbeiten“ in dessen Dialog; Korrekturen werden danach als „Erledigt“ markiert, sie ändern selbst nichts. Freigegebene Beiträge lassen sich per „Freigabe widerrufen“ nachträglich ablehnen: Der Beitrag wird `rejected`, und was die Freigabe angelegt hat (`contributions.result_ref`), wird ausgeblendet (`status = 'rejected'`, nie gelöscht; nur eine vom Beitrag angelegte, sonst unbenutzte Sorte wird entfernt). In der Liste „Freigegeben“ zeigt „nicht mehr online“, dass der angelegte Datensatz inzwischen gelöscht oder ausgeblendet ist
-- **Brauereien** — Alle Einträge bearbeiten (inkl. Google-Maps-URL und Google Place ID mit „Bei Google suchen": Treffer mit Adresse, Entfernung und Status, Übernahme erst nach Bestätigung), Place IDs per Probelauf für alle Orte nachtragen, Google-Bewertungen manuell abrufen, schiefe Pins per „Pins prüfen" finden, offene (`pending`) Einträge per „Freigeben" öffentlich schalten (setzt `status = approved` und `verified`), verifizieren, löschen; neue Brauereien direkt anlegen; Nachfolger („Heute bei …“) und „Historisch“ im Bearbeiten-Dialog und schon beim Anlegen setzen (historisch entfernt die Place ID); Orte per „Auf der Karte hervorheben“ mit goldenem Pin zeigen (`breweries.highlighted`, für Sponsoring); Google-Bewertung einzelner Orte ausblenden (`google_rating_hidden`, z. B. bei vielen von Google entfernten Rezensionen; Maps-Link und Öffnungszeiten bleiben, der Ort fällt aus der Google-Rangliste); Untappd-Zuordnung korrigieren (`untappd_id`: leer = Namenssuche, 0 = ausblenden, sonst feste Untappd-ID; „Prüfen“ verwirft den Cache und zeigt den Treffer)
+- **Brauereien** — Alle Einträge bearbeiten (inkl. Google-Maps-URL und Google Place ID mit „Bei Google suchen": Treffer mit Adresse, Entfernung und Status, Übernahme erst nach Bestätigung), Place IDs per Probelauf für alle Orte nachtragen, Google-Bewertungen manuell abrufen, schiefe Pins per „Pins prüfen" finden, offene (`pending`) Einträge per „Freigeben" öffentlich schalten (setzt `status = approved` und `verified`; die Erstfreigabe schaltet auch die offenen Preise des Orts frei), verifizieren, löschen; neue Brauereien direkt anlegen; Nachfolger („Heute bei …“) und „Historisch“ im Bearbeiten-Dialog und schon beim Anlegen setzen (historisch entfernt die Place ID); Orte per „Auf der Karte hervorheben“ mit goldenem Pin zeigen (`breweries.highlighted`, für Sponsoring); Google-Bewertung einzelner Orte ausblenden (`google_rating_hidden`, z. B. bei vielen von Google entfernten Rezensionen; Maps-Link und Öffnungszeiten bleiben, der Ort fällt aus der Google-Rangliste); Untappd-Zuordnung korrigieren (`untappd_id`: leer = Namenssuche, 0 = ausblenden, sonst feste Untappd-ID; „Prüfen“ verwirft den Cache und zeigt den Treffer)
 - **Events** — Alle Events einsehen, bearbeiten (inkl. ID-Umbenennung, Enddatum/Endzeit für mehrtägige Events), löschen; neue Events direkt anlegen; Biere pro Event anlegen, bearbeiten und löschen
-- **Preise** — Alle Preise einsehen, bearbeiten (inkl. Sorte), löschen; neue Preise direkt eintragen
+- **Preise** — Alle Preise einsehen, offene (`pending`) per „Freigeben" öffentlich schalten, bearbeiten (inkl. Sorte), löschen; neue Preise direkt eintragen. Jede Preisänderung setzt `updated_at` des Orts, damit IndexNow-Sweep und Sitemap sie sehen
 - **Stile** — Bierstile anlegen, bearbeiten (inkl. Ausschankorte per Mehrfachauswahl), löschen; beim Umbenennen behalten Preise ihre Sorte
 - **Glossar** — Einträge anlegen, bearbeiten, löschen
 - **Typen** — Venue-Typen (brewpub, brewery, taproom, gastronomie, pub, restaurant, kiosk, handel, supermarket, beverage_store) anlegen, bearbeiten, löschen; „Produzent“ (`is_producer`) setzen
@@ -605,7 +612,10 @@ ergänzt. Dieselbe Regel gilt für Admin-Eingaben und noch einmal bei der Ausgab
   `window.atlasInComparisons()` (`shell.js`)
 - **Google-Bewertung**: Orte nach Google-Sterneschnitt (Cache ≤ 30 Tage), nur ab
   25 Bewertungen (`GOOGLE_MIN_COUNT` in `ranglisten.html`), Gleichstand nach Anzahl
-- **Preis gesucht**: alle aktiven Orte ohne Preismeldung, nach Stadt sortiert, je
+- **Drei-Jahres-Regel**: In Vergleichen, Durchschnitten und „günstigstes Alt“ zählen nur
+  Meldungen der letzten drei Jahre (`isFreshPrice()` in `src/utils.js`,
+  `window.atlasPriceIsFresh()` in `shell.js`). Ältere bleiben mit Datum auf der Ortsseite
+- **Preis gesucht**: alle aktiven Orte ohne Preismeldung aus den letzten drei Jahren, nach Stadt sortiert, je
   mit Link „Preis melden" (`/beitragen?typ=preis&brauerei=<id>`)
 - Jüngste Meldung je Ort **und Sorte**; Filter nach Sorte (nur Sorten mit Preismeldungen)
 - Top 10 (0,25 l), Kennzahlen und Meta-Description werden serverseitig gerendert;
@@ -625,6 +635,18 @@ ergänzt. Dieselbe Regel gilt für Admin-Eingaben und noch einmal bei der Ausgab
   in `src/utils.js`, gilt auch für `/api/styles` und `llms-full.txt`)
 - Kurz eingeordnet: obergärig, Hausbrauerei, Alt aus dem Supermarkt
 - Serverseitig gerendert, Meta-Description mit Zahl der Sorten; JSON-LD `CollectionPage` mit `ItemList`
+
+### Sortenseiten (`/sorten/<id>`)
+- Eine Seite je Sorte: Alkohol, Bittere (mit Vergleich zum Schnitt), Geschmack, alle Orte im
+  Atlas mit jüngstem Preis, Ø 0,25 l, weitere Biere der Brauerei, ähnliche Sorten
+- Ein Preis zählt für die Sorte, wenn sie an der Meldung steht oder der Ort nur diese eine führt
+- Indexiert werden nur Seiten mit Substanz: mindestens ein Ort und dazu ein zweiter Ort, ein
+  Preis oder ein Bitterwert. Alle anderen sind `noindex` und fehlen in Sitemap und `llms.txt`
+
+### Termine (`/termine`)
+- Kommende Termine, Archiv und die festen Tage im Jahr (Sticke, Latzenbier) mit dem aus der
+  Regel berechneten nächsten Datum (`RECURRING` in `src/termine.js`)
+- Kalender als Abo (`webcal://`), `.ics` und Atom-Feed; `/event` ohne ID leitet hierher
 
 ### Magazin (`/magazin`)
 - Redaktionelle Artikel aus der Tabelle `posts` (nur Admin): saisonale Leitfäden,
@@ -660,7 +682,14 @@ ergänzt. Dieselbe Regel gilt für Admin-Eingaben und noch einmal bei der Ausgab
 ### SEO & Auffindbarkeit
 - **Kanonische URLs**: `/ort/<slug>` und `/stadt/<slug>`; alle Altformen leiten
   mit genau einem 301 weiter (keine Redirect-Ketten)
-- **Server-Rendering** auf `/`, `/ranglisten`, `/wissen`, `/sorten`, `/ort/<slug>`,
+- **Navigation im HTML**: Header und Footer stehen schon im Server-HTML (`src/shell.js`),
+  `renderShell()` macht sie danach bedienbar. Crawler ohne JavaScript finden damit alle
+  Bereiche, und beim Laden springt nichts
+- **Schriften und Leaflet vom eigenen Server**, keine Abrufe bei Google Fonts oder unpkg
+- **Asset-Versionen**: Skripte und Styles heißen im HTML `…?v=<Worker-Version>` und dürfen
+  ein Jahr im Browser liegen; nach einem Deploy ändert sich die Adresse von selbst
+- **Schrägstrich am Ende** leitet per 301 auf die Adresse ohne, HSTS ist gesetzt
+- **Server-Rendering** auf `/`, `/ranglisten`, `/wissen`, `/sorten`, `/sorten/<id>`, `/termine`, `/ort/<slug>`,
   `/stadt/<slug>`, `/magazin` und `/magazin/<slug>` — Inhalt steht im HTML, nicht erst nach dem JS-Rendering.
   Das zählt doppelt, weil die meisten KI-Crawler (GPTBot, ClaudeBot,
   PerplexityBot …) kein JavaScript ausführen
@@ -703,7 +732,7 @@ ergänzt. Dieselbe Regel gilt für Admin-Eingaben und noch einmal bei der Ausgab
 - **Sitemap** ohne `/impressum` (die Seite ist `noindex`)
 - **Eigene 404-Seite** mit Status 404 und `noindex, follow` statt der nackten
   Default-Antwort — auch für unbekannte Orts-Slugs (`/ort/<slug>`, `/ort/<slug>.html`,
-  `/ort/a/b`), unbekannte oder fehlende Event-IDs (`/event?id=…`) und unbekannte
+  `/ort/a/b`), unbekannte Event-IDs (`/event?id=…`), unbekannte Sorten und unbekannte
   `*.html`. Keine leere Seiten-Shell mit 200 mehr, die Google als Soft 404 wertet.
   `/ort` ohne ID leitet auf `/` um
 - **Roh-HTML mit Substanz**: Ortsseiten rendern neben Beschreibung, Sorten und
@@ -720,7 +749,7 @@ an der Zahl der Requests, nicht an der Datenmenge. Öffentliche GET-Antworten
 liegen deshalb fertig gerendert im Cloudflare-Cache der jeweiligen Colo
 (`src/cache.js`, TTL `EDGE_CACHE_TTL` = 10 min). Ein Treffer kostet keine
 D1-Abfrage.
-- **Gecacht:** SSR-Seiten (`/`, `/ranglisten`, `/wissen`, `/sorten`, `/ort/*`, `/stadt/*`, `/magazin`, `/magazin/*`,
+- **Gecacht:** SSR-Seiten (`/`, `/ranglisten`, `/wissen`, `/sorten`, `/sorten/*`, `/termine`, `/staedte`, `/ort/*`, `/stadt/*`, `/magazin`, `/magazin/*`,
   `/event`, `/impressum`), `/sitemap.xml`, `/llms*.txt` und die öffentlichen
   `/api/*`-GETs (config, stats, breweries, styles, prices, events inkl. ICS/Atom,
   venue-types, glossary, rivals/votes, OG-Bild). Cache-Key ist die volle URL
@@ -773,7 +802,8 @@ npm run check:links -- https://<branch>.dev.altbieratlas.de   # auf einer Worker
 
 `npm test` läuft gegen den echten Worker-Code: `test/d1.mjs` stellt D1 mit `node:sqlite`
 und dem Schema aus `migrations/0001_schema.sql` nach, `test/loader.mjs` ersetzt nur die
-WASM- und Font-Imports des OG-Bilds. Geprüft werden die Link-Regeln des Magazins und dass
+WASM- und Font-Imports des OG-Bilds. Geprüft werden die Link-Regeln des Magazins, Sorten- und
+Terminseite, die Preisregeln, dass Header und Footer in Server und Browser gleich sind und dass
 keine Seite einen globalen Helfer aus `config.js`, `i18n.js`, `shell.js` oder
 `api-client.js` überschreibt. `check:links` lädt alle Seiten der Sitemap und ruft jedes
 interne Linkziel ab; es findet auch tote Links aus Daten, die direkt in die D1 geschrieben
@@ -800,6 +830,7 @@ wurden und damit an der Prüfung der API vorbeigehen.
 | GET | `/api/events/calendar.ics` | Alle zukünftigen Events als iCal (URL → Detailseite) |
 | GET | `/api/events/:id/calendar.ics` | Einzelnes Event als ICS |
 | GET | `/api/styles` | Bierstile |
+| GET | `/api/styles/:id` | Eine Sorte mit Ausschankorten, jüngsten Preisen und ähnlichen Sorten |
 | GET | `/api/glossary` | Glossar |
 | GET | `/api/posts` | Öffentliche Magazin-Artikel (Titel, Teaser, Datum) |
 | GET | `/api/posts/:id` | Artikel mit gerendertem HTML (DE/EN), erwähnten Orten und Terminen; Entwürfe nur mit Admin-Sitzung |

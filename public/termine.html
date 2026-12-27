@@ -1,0 +1,164 @@
+<!doctype html>
+<html lang="de" data-theme="light" data-i18n-title="title.dates">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+<link rel="alternate icon" href="/favicon-32.png" sizes="32x32" type="image/png" />
+<link rel="apple-touch-icon" href="/apple-touch-icon.png" sizes="180x180" />
+<link rel="manifest" href="/manifest.webmanifest" />
+<meta name="theme-color" content="#b57a3a" />
+<title>Altbier-Termine: Sticke, Latzenbier &amp; Feste · Altbieratlas</title>
+<meta name="description" content="Sticke, Latzenbier, Bierbörsen und Brauhausfeste rund ums Altbier, mit Kalender zum Abonnieren." />
+<link rel="canonical" href="https://altbieratlas.de/termine" />
+<meta property="og:type" content="website" />
+<meta property="og:site_name" content="Altbieratlas" />
+<meta property="og:title" content="Altbier-Termine: Sticke, Latzenbier &amp; Feste · Altbieratlas" />
+<meta property="og:description" content="Sticke, Latzenbier, Bierbörsen und Brauhausfeste rund ums Altbier, mit Kalender zum Abonnieren." />
+<meta property="og:url" content="https://altbieratlas.de/termine" />
+<meta property="og:image" content="https://altbieratlas.de/og-image.png" />
+<meta property="og:image:width" content="1200" />
+<meta property="og:image:height" content="630" />
+<meta property="og:image:alt" content="Altbieratlas — interaktive Karte des Altbiers" />
+<meta property="og:locale" content="de_DE" />
+<meta property="og:locale:alternate" content="en_US" />
+<meta property="og:logo" content="https://altbieratlas.de/icon-192.png" />
+<meta name="twitter:card" content="summary_large_image" />
+<meta name="twitter:title" content="Altbier-Termine: Sticke, Latzenbier &amp; Feste · Altbieratlas" />
+<meta name="twitter:description" content="Sticke, Latzenbier, Bierbörsen und Brauhausfeste rund ums Altbier, mit Kalender zum Abonnieren." />
+<meta name="twitter:image" content="https://altbieratlas.de/og-image.png" />
+<meta name="twitter:image:alt" content="Altbieratlas — interaktive Karte des Altbiers" />
+
+<link rel="preload" href="fonts/bitter-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="fonts/public-sans-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
+
+<link rel="stylesheet" href="styles.css" />
+<link rel="alternate" type="application/atom+xml" title="Altbier-Termine" href="/api/events/feed.xml" />
+<style>
+.tm-hero { padding: 60px 0 32px; border-bottom: 1px solid var(--rule); }
+.tm-hero h1 { font-size: clamp(2.2rem, 5vw, 3.4rem); font-weight: 500; }
+.tm-hero .lede { color: var(--ink-soft); font-size: 18px; max-width: 60ch; margin-top: 14px; line-height: 1.65; }
+.tm-actions { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 22px; }
+.tm-main { padding-top: 32px; padding-bottom: 60px; }
+.tm-main section { margin-bottom: 44px; }
+.tm-main h2 { font-size: 1.6rem; font-weight: 500; margin-bottom: 8px; }
+.tm-main section > p { color: var(--ink-soft); max-width: 62ch; line-height: 1.65; }
+.tm-rules { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 16px; max-width: 900px; margin-top: 18px; }
+.tm-rule { background: var(--bg-card); border: 1px solid var(--rule); border-radius: var(--radius-lg); padding: 22px 24px; }
+.tm-rule h3 { font-size: 1.25rem; font-weight: 500; color: var(--copper); margin: 2px 0 8px; }
+.tm-rule p { color: var(--ink-soft); font-size: 15px; line-height: 1.6; margin: 0; }
+.tm-rule .tm-next { margin-top: 12px; color: var(--ink); font-weight: 500; }
+</style>
+</head>
+<body>
+<div class="page">
+  <div id="shell-banner" hidden></div>
+  <div id="shell-header"></div>
+
+  <section class="tm-hero">
+    <div class="container">
+      <h1 data-i18n="dates.title">Altbier-Termine</h1>
+      <p class="lede" data-i18n="dates.lede">Sonderausschänke, Bierbörsen und Brauhausfeste: was ansteht, die festen Tage im Jahr und was schon war.</p>
+      <div class="tm-actions">
+        <a class="btn btn-primary" id="tm-webcal" href="webcal://altbieratlas.de/api/events/calendar.ics" rel="nofollow" data-i18n="dates.subscribe">Kalender abonnieren</a>
+        <a class="btn btn-ghost" id="tm-ics" href="/api/events/calendar.ics" rel="nofollow" download="altbieratlas-termine.ics" data-i18n="dates.download">Als .ics laden</a>
+        <a class="btn btn-ghost" href="/beitragen?typ=event" data-i18n="contrib.type.event">Event melden</a>
+      </div>
+    </div>
+  </section>
+
+  <main class="container tm-main">
+    <section>
+      <h2 data-i18n="index.upcomingEvents">Kommende Termine</h2>
+      <ul class="mag-list" id="tm-upcoming"></ul>
+      <p id="tm-empty" hidden data-i18n="dates.empty">Gerade steht nichts im Kalender. Du weißt von einem Termin? Dann melde ihn.</p>
+    </section>
+
+    <section>
+      <h2 data-i18n="dates.rulesTitle">Feste Tage im Jahr</h2>
+      <p data-i18n="dates.rulesLede">Zwei Sonderbiere kommen nach fester Regel. Das Datum ist daraus berechnet, kurz vorher lohnt ein Blick auf die Seite der Brauerei.</p>
+      <div class="tm-rules">
+        <div class="tm-rule">
+          <div class="mag-date" data-i18n="know.season3When">Januar &amp; Oktober</div>
+          <h3 data-i18n="know.season3Title">Sticke</h3>
+          <p data-i18n="know.season3Body">Das Uerige schenkt seine Sticke nur zweimal im Jahr aus, jeweils am dritten Dienstag im Januar und im Oktober. Sie ist stärker und kräftiger gehopft als das normale Alt. Die Doppelsticke gibt es in der Flasche.</p>
+          <p class="tm-next" id="tm-next-sticke" hidden><span data-i18n="dates.next">Nächstes Mal:</span> <time></time></p>
+        </div>
+        <div class="tm-rule">
+          <div class="mag-date" data-i18n="know.season4When">März, September &amp; November</div>
+          <h3 data-i18n="know.season4Title">Latzenbier</h3>
+          <p data-i18n="know.season4Body">Bei Schumacher wird am dritten Donnerstag im März, September und November das Latzenbier angestochen. Der Name kommt der Überlieferung nach von den Latten im Lagerkeller, auf denen früher die besonderen Fässer lagen.</p>
+          <p class="tm-next" id="tm-next-latzenbier" hidden><span data-i18n="dates.next">Nächstes Mal:</span> <time></time></p>
+        </div>
+      </div>
+      <p style="margin-top:16px"><a href="/wissen#jahreslauf" data-i18n="dates.seasonLink">Mehr zum Altbier im Jahreslauf</a></p>
+    </section>
+
+    <section id="tm-past-section" hidden>
+      <h2 data-i18n="dates.pastTitle">Vergangene Termine</h2>
+      <ul class="mag-list" id="tm-past"></ul>
+    </section>
+  </main>
+
+  <div id="shell-footer"></div>
+  <div id="shell-cookie"></div>
+</div>
+
+<script src="config.js"></script>
+<script src="i18n.js"></script>
+<script src="api-client.js"></script>
+<script src="shell.js"></script>
+<script>
+renderShell({ activeNav: "" });
+
+const PAST_LIMIT = 24; // wie PAST_MAX in src/termine.js
+let termine = null;
+
+function esc(s) {
+  return String(s == null ? "" : s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+}
+
+function termItem(e, past) {
+  const lang = window.__atlasLang || "de";
+  const pick = (o) => (o && (o[lang] || o.de)) || "";
+  const multi = e.endDate && e.endDate !== e.date;
+  const fmt = past ? window.formatDate : window.formatDateLong;
+  let when = fmt(e.date) + (multi ? ` ${window.t("dates.until")} ${fmt(e.endDate)}` : "");
+  if (!past && !multi && e.time) when += ` · ${e.time.slice(0, 5)} ${window.t("index.clock")}`;
+  const where = e.breweryName ? [e.breweryName, e.breweryCity].filter(Boolean).join(", ") : e.location || "";
+  const text = past ? "" : pick(e.description);
+  return `<li class="mag-item"><a href="/event?id=${encodeURIComponent(e.id)}">
+    <span class="mag-date">${esc(when)}${where ? ` · ${esc(where)}` : ""}</span>
+    <span class="mag-title">${esc(pick(e.title))}</span>
+    ${text ? `<span class="mag-teaser">${esc(text)}</span>` : ""}
+  </a></li>`;
+}
+
+function paintTermine() {
+  const lang = window.__atlasLang || "de";
+  document.getElementById("tm-ics").href = `/api/events/calendar.ics?lang=${lang}`;
+  document.getElementById("tm-webcal").href = `webcal://${location.host || "altbieratlas.de"}/api/events/calendar.ics?lang=${lang}`;
+  // Berechnete Daten stehen als datetime im Server-HTML, hier nur das Format der Sprache
+  document.querySelectorAll(".tm-next time[datetime]").forEach((t) => { t.textContent = window.formatDateLong(t.dateTime); });
+  if (!termine) return;
+  const today = window.atlasHours.berlinNow().date;
+  const upcoming = termine.filter((e) => (e.endDate || e.date) >= today);
+  const past = termine.filter((e) => (e.endDate || e.date) < today).reverse().slice(0, PAST_LIMIT);
+  document.getElementById("tm-upcoming").innerHTML = upcoming.map((e) => termItem(e, false)).join("");
+  document.getElementById("tm-past").innerHTML = past.map((e) => termItem(e, true)).join("");
+  document.getElementById("tm-empty").hidden = upcoming.length > 0;
+  document.getElementById("tm-past-section").hidden = !past.length;
+}
+
+(async () => {
+  try {
+    termine = ((await window.AtlasAPI.listEvents()).events || []).slice().sort((a, b) => a.date.localeCompare(b.date));
+  } catch (e) {
+    console.error("[termine]", e);
+  }
+  paintTermine();
+})();
+document.addEventListener("atlas:lang-changed", paintTermine);
+</script>
+</body>
+</html>

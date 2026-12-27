@@ -7,6 +7,7 @@ import {
 } from "./googlePlaces.js";
 import { normalizeHours, schemaOrgHours, hoursLinesDe } from "./hours.js";
 import { normalizeOffer, offerRow, OFFER_PUBLIC_SQL } from "./offers.js";
+import { indexableStyles } from "./styles.js";
 import { renameLinkStmts, postsLinking, fillRelatedBox, POST_PUBLIC_SQL } from "./posts.js";
 import {
   APP_VERSION,
@@ -15,7 +16,7 @@ import {
   verifyTurnstile, rateLimit, str, num, oneOf, formatEuro, currencyPosition, httpUrl, safeHref, assertNoMarkup, EMAIL_RE,
   clientIp, brewRow, sendConfirmationEmail, sendPasswordResetEmail, sendAdminNotification, sendAdminDigest,
   sendContactEmail, CONTACT_TOPICS,
-  siteConfig, STYLE_PUBLIC_SQL, NON_SERVING_TYPES, inComparisons, isHighlighted,
+  siteConfig, STYLE_PUBLIC_SQL, NON_SERVING_TYPES, inComparisons, isHighlighted, isFreshPrice, priceCutoff,
 } from "./utils.js";
 
 // Nominatim-User-Agent-E-Mail aus SITE_CONFIG.contactEmail
@@ -204,11 +205,12 @@ export async function getStats(req, env) {
     // Reine Brauereien schenken nicht aus und zählen nicht mit.
     env.DB.prepare(
       `SELECT AVG(price) AS avg FROM (
-         SELECT p.price
+         SELECT MIN(p.price) AS price
          FROM prices p JOIN breweries b ON b.id = p.brewery_id
          WHERE p.status = 'approved' AND b.status = 'approved'
            AND b.type NOT IN (${NON_SERVING_TYPES.map((t) => `'${t}'`).join(", ")})
            AND ABS(${sizeNumSql('p.size')} - 0.25) < 0.001
+           AND p.date >= ?1
            AND p.date = (
              SELECT MAX(p2.date) FROM prices p2
              WHERE p2.brewery_id = p.brewery_id AND p2.status = 'approved'
@@ -216,7 +218,7 @@ export async function getStats(req, env) {
            )
          GROUP BY p.brewery_id
        )`
-    ).first(),
+    ).bind(priceCutoff()).first(),
   ]);
   return json({
     breweryCount: brewCount?.n ?? 0,
@@ -443,7 +445,7 @@ export async function listStyles(req, env) {
 // Edge-Cache; wird sie zu groß, auf „jüngste Meldung je Slot + Anzahl“ umbauen.
 export async function listPrices(req, env) {
   const res = await env.DB.prepare(
-    "SELECT brewery_id, date, size, price, source, style_id, created_at FROM prices WHERE status = 'approved' ORDER BY date DESC"
+    "SELECT brewery_id, date, size, price, source, style_id, created_at FROM prices WHERE status = 'approved' ORDER BY date DESC, price ASC"
   ).all();
   return json({
     prices: res.results.map((r) => ({
@@ -456,13 +458,17 @@ export async function listPrices(req, env) {
 // GET /api/events
 export async function listEvents(req, env) {
   const res = await env.DB.prepare(
-    "SELECT * FROM events WHERE status = 'approved' ORDER BY date ASC, time ASC"
+    `SELECT e.*, b.name AS brewery_name, b.city AS brewery_city
+     FROM events e LEFT JOIN breweries b ON b.id = e.brewery_id AND b.status = 'approved'
+     WHERE e.status = 'approved' ORDER BY e.date ASC, e.time ASC`
   ).all();
   return json({
     events: res.results.map((e) => ({
       id: e.id,
       title: { de: e.title_de, en: e.title_en },
       breweryId: e.brewery_id,
+      breweryName: e.brewery_name || null,
+      breweryCity: e.brewery_city || null,
       date: e.date,
       time: e.time || null,
       endDate: e.end_date || null,
@@ -1648,6 +1654,16 @@ export async function adminUpdateBrewery(req, env, { id }) {
 
   const effectiveId = newId || id;
 
+  // Erstfreigabe eines Orts: seine offenen Preise (direkt in die D1 geschrieben,
+  // z. B. von der Daten-Recherche) mit freigeben. Sonst bleibt der Ort ohne
+  // Preis und fehlt in „Neu auf dem Atlas“ und allen Ranglisten. Beim bloßen
+  // Bearbeiten eines schon freigegebenen Orts bleiben offene Preise offen.
+  const approvesVenue = body.status === "approved"
+    && (await env.DB.prepare("SELECT status FROM breweries WHERE id = ?").bind(id).first())?.status !== "approved";
+  const approvePricesStmt = () => env.DB.prepare(
+    "UPDATE prices SET status = 'approved' WHERE brewery_id = ? AND status = 'pending'"
+  ).bind(effectiveId);
+
   if (newId) {
     // ID-Umbenennung: alle Felder + id in einem Batch
     const allFields = [...fields, "id = ?", "updated_at = datetime('now')"];
@@ -1675,6 +1691,7 @@ export async function adminUpdateBrewery(req, env, { id }) {
       env.DB.prepare("DELETE FROM untappd_cache WHERE atlas_id = ?").bind(id),
       // Links in Magazin-Artikeln (/ort/<id>)
       ...renameLinkStmts(env, "brewery", id, newId),
+      ...(approvesVenue ? [approvePricesStmt()] : []),
     ];
     if (styleIds !== null) {
       stmts.push(env.DB.prepare("DELETE FROM brewery_styles WHERE brewery_id = ?").bind(newId));
@@ -1690,9 +1707,10 @@ export async function adminUpdateBrewery(req, env, { id }) {
   if (fields.length) {
     fields.push("updated_at = datetime('now')");
     values.push(id);
-    await env.DB.prepare(
-      `UPDATE breweries SET ${fields.join(", ")} WHERE id = ?`
-    ).bind(...values).run();
+    await env.DB.batch([
+      env.DB.prepare(`UPDATE breweries SET ${fields.join(", ")} WHERE id = ?`).bind(...values),
+      ...(approvesVenue ? [approvePricesStmt()] : []),
+    ]);
   }
   await fetchNewPlaceRating(env, body);
   // Geänderte Untappd-Zuordnung sofort wirksam machen statt 24 h Cache abzuwarten
@@ -2184,8 +2202,17 @@ export async function adminUpdatePrice(req, env, { id }) {
     }
   }
   if (!fields.length) return error(400, "no-fields");
-  values.push(parseInt(id, 10));
-  await env.DB.prepare(`UPDATE prices SET ${fields.join(", ")} WHERE id = ?`).bind(...values).run();
+  const priceId = parseInt(id, 10);
+  values.push(priceId);
+  // Den Ort (vor und nach einer Umhängung) als geändert markieren: Preise haben
+  // kein updated_at, und eine spät freigegebene Meldung behält ihr altes
+  // created_at. Ohne das sähen IndexNow-Sweep und Sitemap-lastmod die Änderung nie.
+  const touch = "UPDATE breweries SET updated_at = datetime('now') WHERE id IN (SELECT brewery_id FROM prices WHERE id = ?)";
+  await env.DB.batch([
+    env.DB.prepare(touch).bind(priceId),
+    env.DB.prepare(`UPDATE prices SET ${fields.join(", ")} WHERE id = ?`).bind(...values),
+    env.DB.prepare(touch).bind(priceId),
+  ]);
   return json({ ok: true });
 }
 
@@ -2821,15 +2848,16 @@ export async function getUntappdBrewery(req, env, { id }) {
 // Bei jeder inhaltlichen Änderung an einer Seite dieses Datum aktualisieren.
 // / und /ranglisten erhalten zusätzlich das DB-lastMod-Datum, falls neuer.
 export const PAGE_DATES = {
-  "/":           "2026-11-22",
-  "/ranglisten": "2026-11-22",
-  "/wissen":     "2026-11-22",
-  "/sorten":     "2026-11-22",
-  "/rivalen":    "2026-11-22",
-  "/beitragen":  "2026-11-22",
-  "/staedte":    "2026-11-22",
-  "/kooperation": "2026-11-22",
-  "/magazin":    "2026-11-22",
+  "/":           "2026-12-27",
+  "/ranglisten": "2026-12-27",
+  "/wissen":     "2026-12-27",
+  "/sorten":     "2026-12-27",
+  "/termine":    "2026-12-27",
+  "/rivalen":    "2026-12-27",
+  "/beitragen":  "2026-12-27",
+  "/staedte":    "2026-12-27",
+  "/kooperation": "2026-12-27",
+  "/magazin":    "2026-12-27",
 };
 
 // GET /sitemap.xml — wird direkt vom Worker (nicht unter /api) serviert.
@@ -2841,10 +2869,11 @@ export async function sitemap(req, env) {
                               .replace(/'/g, "&apos;");
   // /impressum fehlt bewusst: die Seite ist noindex, und noindex-URLs in der
   // Sitemap meldet die Search Console als Fehler.
-  const staticPaths = ["/", "/ranglisten", "/wissen", "/sorten", "/rivalen", "/beitragen", "/staedte", "/kooperation", "/magazin"];
+  const staticPaths = ["/", "/ranglisten", "/wissen", "/sorten", "/termine", "/rivalen", "/beitragen", "/staedte", "/kooperation", "/magazin"];
   let breweryIds = [];
   let eventIds = [];
   let postIds = [];
+  const styleIds = await indexableStyles(env).catch(() => []);
   let lastMod = null;
   const today = new Date().toISOString().slice(0, 10);
   const cities = await cityIndex(env);
@@ -2899,6 +2928,13 @@ export async function sitemap(req, env) {
   <url>
     <loc>${esc(base + "/ort/" + encodeURIComponent(b.id))}</loc>
     <lastmod>${(b.lastmod || today).slice(0, 10)}</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.6</priority>
+  </url>`),
+    ...styleIds.map((x) => `
+  <url>
+    <loc>${esc(base + "/sorten/" + encodeURIComponent(x.id))}</loc>
+    <lastmod>${x.lastmod}</lastmod>
     <changefreq>weekly</changefreq>
     <priority>0.6</priority>
   </url>`),
@@ -3120,7 +3156,8 @@ export async function serveOrt(req, env, params = {}) {
   // Preis in den Titel: Bei Namenssuchen ("kürzer flingern") steht die offizielle
   // Website darüber, der Preis ist das, was nur der Atlas im Snippet bietet.
   // Laut Search Console lag die CTR mit dem reinen Namens-Titel bei Position 9 unter 0,2 %.
-  const priceTitle = hero && !row.is_historical
+  // Ein Preis von vor Jahren gehört nicht in den Titel.
+  const priceTitle = hero && !row.is_historical && isFreshPrice(hero)
     ? `Altbier ${fmtSizeDe(hero.size)} für ${formatEuro(hero.price)}` : "";
   const title = priceTitle
     ? fitTitle(`${row.name}: ${priceTitle} · ${row.city}`, `${row.name}: ${priceTitle}`,
@@ -3277,7 +3314,7 @@ export async function serveOrt(req, env, params = {}) {
     <section class="container" style="padding-bottom:40px">
       <h2>Altbier-Sorten</h2>
       <ul>
-        ${styles.map((s) => `<li><strong>${escHtml(s.name)}</strong>${
+        ${styles.map((s) => `<li><strong><a href="/sorten/${escHtml(encodeURIComponent(s.id))}">${escHtml(s.name)}</a></strong>${
           s.abv != null ? ` — ${escHtml(String(s.abv).replace(".", ","))} % vol` : ""
         }${s.tasting_de ? `: ${escHtml(s.tasting_de)}` : ""}</li>`).join("")}
       </ul>
@@ -3300,7 +3337,7 @@ export async function serveOrt(req, env, params = {}) {
           ${prices.map((p) => `<tr><td>${escHtml(fmtDateDe(p.date))}</td><td>${escHtml(fmtSizeDe(p.size))}${p.style_name ? ` · ${escHtml(p.style_name)}` : ""}</td><td>${escHtml(formatEuro(p.price))}</td><td>${escHtml(SOURCE_DE[String(p.source || "").toLowerCase()] || p.source || "")}</td></tr>`).join("")}
         </tbody>
       </table>` : ""}
-      <p><a class="btn btn-primary" href="/beitragen?typ=preis&brauerei=${escHtml(encodeURIComponent(row.id))}">Preis melden</a></p>
+      <p><a class="btn btn-primary" rel="nofollow" href="/beitragen?typ=preis&brauerei=${escHtml(encodeURIComponent(row.id))}">Preis melden</a></p>
     </section>`;
 
   // Steht außerhalb von <main id="brewery-root">: das Client-Script ersetzt
@@ -3502,7 +3539,7 @@ export async function serveEvent(req, env) {
   const assetRes = await env.ASSETS.fetch(new Request(assetUrl.toString(), req));
   if (!assetRes.ok) return assetRes;
 
-  const pageUrl = `https://altbieratlas.de/event?id=${row.id}`;
+  const pageUrl = `https://altbieratlas.de/event?id=${encodeURIComponent(row.id)}`;
   const titleDe = row.title_de || row.title_en || "Event";
   // Termin (mit Jahr) und Ort in den Titel: gesucht wird "bierbörse benrath 2026"
   // oder "latzenbier termine 2026", nicht nur der Eventname.
@@ -3520,7 +3557,6 @@ export async function serveEvent(req, env) {
     : `${titleDe} — Altbier-Event im Altbieratlas.`;
 
   const ld = {
-    "@context": "https://schema.org",
     "@type": "Event",
     "name": titleDe,
     "url": pageUrl,
@@ -3529,7 +3565,11 @@ export async function serveEvent(req, env) {
     "eventStatus": "https://schema.org/EventScheduled",
     "eventAttendanceMode": "https://schema.org/OfflineEventAttendanceMode",
     "description": metaDesc,
-    "organizer": { "@type": "Organization", "name": "Altbieratlas", "url": "https://altbieratlas.de/" },
+    // Veranstalter ist die Brauerei, nie der Atlas. Bei Festen ohne Brauerei
+    // kennen wir ihn nicht und lassen das Feld weg.
+    ...(row.brewery_name ? {
+      "organizer": { "@type": "Organization", "name": row.brewery_name, "url": `https://altbieratlas.de/ort/${encodeURIComponent(row.brewery_id)}` },
+    } : {}),
   };
   if (row.end_date) ld.endDate = row.end_date + (row.end_time ? ("T" + row.end_time) : "");
   const locName = row.brewery_name
@@ -3554,38 +3594,48 @@ export async function serveEvent(req, env) {
 
   let html = await assetRes.text();
 
-  html = html.replace(/<title>[^<]*<\/title>/, `<title>${escHtml(title)}</title>`);
+  html = html.replace(/<title>[^<]*<\/title>/, () => `<title>${escHtml(title)}</title>`);
   html = html.replace(
     /(<meta name="description" content=")[^"]*(")/,
-    `$1${escHtml(metaDesc)}$2`,
+    (m, a, b) => `${a}${escHtml(metaDesc)}${b}`,
   );
   html = html.replace(
     /(<link rel="canonical" href=")[^"]*(" id="meta-canonical")/,
-    `$1${escHtml(pageUrl)}$2`,
+    (m, a, b) => `${a}${escHtml(pageUrl)}${b}`,
   );
   html = html.replace(
     /(<meta property="og:title" content=")[^"]*(" id="meta-og-title")/,
-    `$1${escHtml(title)}$2`,
+    (m, a, b) => `${a}${escHtml(title)}${b}`,
   );
   html = html.replace(
     /(<meta property="og:description" content=")[^"]*(" id="meta-og-desc")/,
-    `$1${escHtml(metaDesc)}$2`,
+    (m, a, b) => `${a}${escHtml(metaDesc)}${b}`,
   );
   html = html.replace(
     /(<meta property="og:url" content=")[^"]*(" id="meta-og-url")/,
-    `$1${escHtml(pageUrl)}$2`,
+    (m, a, b) => `${a}${escHtml(pageUrl)}${b}`,
   );
   html = html.replace(
     /(<meta name="twitter:title" content=")[^"]*(" id="meta-tw-title")/,
-    `$1${escHtml(title)}$2`,
+    (m, a, b) => `${a}${escHtml(title)}${b}`,
   );
   html = html.replace(
     /(<meta name="twitter:description" content=")[^"]*(" id="meta-tw-desc")/,
-    `$1${escHtml(metaDesc)}$2`,
+    (m, a, b) => `${a}${escHtml(metaDesc)}${b}`,
   );
   html = html.replace(
     "</head>",
-    `<script type="application/ld+json">${ldSafe(JSON.stringify(ld))}</script>\n</head>`,
+    () => `<script type="application/ld+json">${ldSafe(JSON.stringify({
+      "@context": "https://schema.org",
+      "@graph": [ld, {
+        "@type": "BreadcrumbList",
+        "itemListElement": [
+          { "@type": "ListItem", "position": 1, "name": "Altbieratlas", "item": "https://altbieratlas.de/" },
+          { "@type": "ListItem", "position": 2, "name": "Termine", "item": "https://altbieratlas.de/termine" },
+          { "@type": "ListItem", "position": 3, "name": titleDe, "item": pageUrl },
+        ],
+      }],
+    }))}</script>\n</head>`,
   );
 
   // ---- Server-gerenderter Seiteninhalt -------------------------------
@@ -3655,7 +3705,7 @@ export async function serveEvent(req, env) {
     sub(/<div id="shell-footer"><\/div>/, () => `<section class="container" id="ev-more" style="padding:8px 24px 40px">
     <h2>Weitere Altbier-Termine</h2>
     <ul>${list}</ul>
-    <p><a href="/#event-grid">Alle Termine auf der Startseite</a></p>
+    <p><a href="/termine">Alle Altbier-Termine</a></p>
   </section>
 <div id="shell-footer"></div>`);
   }
@@ -3703,6 +3753,12 @@ export async function cityIndex(env) {
   } catch { /* keine DB → keine Stadt-Seiten */ }
   return out;
 }
+
+// Eigene Einleitung einer Stadt: derselbe Text wie i18n city.lede.<slug>
+// (test/shell.test.mjs vergleicht beide), sonst tauscht der Browser ihn aus.
+export const CITY_LEDE = {
+  duesseldorf: "Düsseldorf ist die Hauptstadt des Altbiers. In der Altstadt — der „längsten Theke der Welt“ — schenken die Hausbrauereien Uerige, Füchschen, Schlüssel und Kürzer ihr Alt frisch vom Fass, an der Oststraße braut Schumacher seit 1838. Hier findest du alle Brauereien, Ausschankorte und Händler in Düsseldorf samt aktuellen Altbierpreisen.",
+};
 
 export async function serveCity(req, env) {
   const url = new URL(req.url);
@@ -3754,7 +3810,7 @@ export async function serveCity(req, env) {
       quarterByBrewery.set(p.brewery_id, p);
     }
   }
-  const priceVals = [...quarterByBrewery.values()].map((p) => Number(p.price));
+  const priceVals = [...quarterByBrewery.values()].filter((p) => isFreshPrice(p)).map((p) => Number(p.price));
   const avgPrice = priceVals.length
     ? priceVals.reduce((a, b) => a + b, 0) / priceVals.length
     : null;
@@ -3802,7 +3858,7 @@ export async function serveCity(req, env) {
     .map(([s, e]) => `<a href="/stadt/${escHtml(s)}">Altbier in ${escHtml(e.city)}</a>`)
     .join("");
 
-  const lede = `Alle Brauereien, Ausschankorte und Händler mit Altbier in ${city}` +
+  const lede = CITY_LEDE[slug] || `Alle Brauereien, Ausschankorte und Händler mit Altbier in ${city}` +
     (avgPrice
       ? ` — im Schnitt kostet ein 0,25 l Alt hier ${formatEuro(avgPrice)}.`
       : ".") +
@@ -3851,6 +3907,15 @@ export async function serveCity(req, env) {
   // H1, Lede und server-gerenderte Listen
   html = html.replace(/<h1 id="city-h1">[^<]*<\/h1>/, () => `<h1 id="city-h1">${escHtml("Altbier in " + city)}</h1>`);
   html = html.replace(/<p class="lede" id="city-lede"><\/p>/, () => `<p class="lede" id="city-lede">${escHtml(lede)}</p>`);
+  // Kennzahlen wie paint() in stadt.html
+  if (rows.length) {
+    html = html.replace('id="city-stats" hidden style="--stat-cols:2"', `id="city-stats" style="--stat-cols:${avgPrice ? 2 : 1}"`)
+      .replace('id="stat-count-lbl"></div><div class="val" id="stat-count">—', `id="stat-count-lbl">Orte im Atlas</div><div class="val" id="stat-count">${rows.length}`);
+    if (avgPrice) {
+      html = html.replace('id="stat-price-wrap" hidden', 'id="stat-price-wrap"')
+        .replace('id="stat-price-lbl"></div><div class="val" id="stat-price">—', () => `id="stat-price-lbl">Ø 0,25 l Alt</div><div class="val" id="stat-price">${formatEuro(avgPrice)}`);
+    }
+  }
   html = html.replace(
     /<div class="city-grid" id="city-venues" data-ssr="0">[\s\S]*?<\/div>/,
     () => `<div class="city-grid" id="city-venues" data-ssr="1">${venuesHtml}</div>`,

@@ -29,9 +29,8 @@
 <meta name="twitter:image" content="https://altbieratlas.de/og-image.png" />
 <meta name="twitter:image:alt" content="Altbieratlas — interaktive Karte des Altbiers" />
 
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Bitter:ital,wght@0,400;0,500;0,600;0,700;1,400&family=Public+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="preload" href="fonts/bitter-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="fonts/public-sans-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
 
 <link rel="stylesheet" href="styles.css" />
 <style>
@@ -132,7 +131,7 @@
   <section class="rank-hero">
     <div class="container">
       <h1 data-i18n="rank.heroTitle">Wo Alt am günstigsten, wo es am teuersten ist</h1>
-      <p><span data-i18n="rank.heroPrelude">Alle Preise stammen aus Community-Meldungen. Nur die jüngste Meldung pro Ort und Sorte zählt. Werte können veralten — </span><a href="/beitragen?typ=preis" data-i18n="rank.heroPreludeLink">melde einen aktuellen Preis</a>.</p>
+      <p><span data-i18n="rank.heroPrelude">Alle Preise stammen aus Community-Meldungen. Es zählt nur die jüngste Meldung pro Ort und Sorte, und nur aus den letzten drei Jahren. Etwas stimmt nicht mehr? </span><a href="/beitragen?typ=preis" data-i18n="rank.heroPreludeLink">Melde einen aktuellen Preis</a>.</p>
 
       <div class="stats-strip" id="stats-strip">
         <!-- Preis-Durchschnittskästen werden dynamisch von renderStats() eingefügt -->
@@ -187,7 +186,6 @@
 
 <script src="config.js"></script>
 <script src="i18n.js"></script>
-<script src="data.js"></script>
 <script src="api-client.js"></script>
 <script src="shell.js"></script>
 <script>
@@ -222,10 +220,10 @@ function isConfigSize(num) {
   return configSizes().some((c) => Math.abs(c - num) < 0.001);
 }
 
-// Reine Brauereien schenken nicht aus und zählen im Durchschnitt nicht mit
+// Jüngste Meldung je Ort; reine Brauereien schenken nicht aus und zählen nicht mit
 function avgPrice(sizeNum) {
-  const xs = prices.filter((p) => Math.abs(normSize(p.size) - sizeNum) < 0.001
-    && window.atlasInComparisons(breweryById.get(p.breweryId)));
+  const xs = [...window.atlasLatestPrices(prices, sizeNum).values()]
+    .filter((p) => window.atlasInComparisons(breweryById.get(p.breweryId)));
   return xs.length ? xs.reduce((a, b) => a + b.price, 0) / xs.length : 0;
 }
 
@@ -237,7 +235,7 @@ function renderStats() {
   // Vorherige Preis-Kästen entfernen, dann neu einfügen
   strip.querySelectorAll(".stat-price-avg").forEach((el) => el.remove());
   const firstCountBox = strip.querySelector(".stat");
-  const metaLabel = window.t ? window.t("rank.statMetaAll") : "über alle Meldungen";
+  const metaLabel = window.t ? window.t("rank.statMetaAll") : "jüngste Meldung je Ort";
   sizes.forEach((sizeNum) => {
     const box = document.createElement("div");
     box.className = "stat stat-price-avg";
@@ -381,6 +379,7 @@ function latestPerBrewery(sizeNum) {
       if (!taken) list.push(p);
     });
   return Object.values(map).flat()
+    .filter(window.atlasPriceIsFresh)
     .map((p) => { const b = breweryById.get(p.breweryId); return window.atlasInComparisons(b) ? { ...p, brewery: b } : null; })
     .filter(Boolean);
 }
@@ -424,8 +423,8 @@ function render() {
       .map((br) => ({ brewery: br, rating: br.googleRating }));
     title = t("rank.titleGoogle");
   } else if (currentTab === "wanted") {
-    // Aktive Orte ohne jede Preismeldung, nach Stadt und Name
-    const withPrice = new Set(prices.map((p) => p.breweryId));
+    // Aktive Orte ohne Preismeldung aus den letzten drei Jahren, nach Stadt und Name
+    const withPrice = new Set(prices.filter(window.atlasPriceIsFresh).map((p) => p.breweryId));
     list = breweries
       .filter((br) => !br.isHistorical && window.atlasInComparisons(br) && !withPrice.has(br.id))
       .sort((a, b) => (a.city || "").localeCompare(b.city || "") || a.name.localeCompare(b.name))
@@ -482,7 +481,7 @@ function render() {
           <div class="sub">${sub}</div>
         </span>
         <span class="pr-cell">
-          <a class="wanted-link" href="/beitragen?typ=preis&brauerei=${encodeURIComponent(it.brewery.id)}">${t("brewery.addPrice")} →</a>
+          <a class="wanted-link" rel="nofollow" href="/beitragen?typ=preis&brauerei=${encodeURIComponent(it.brewery.id)}">${t("brewery.addPrice")} →</a>
         </span>
       </div>`;
     }

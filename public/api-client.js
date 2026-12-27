@@ -4,7 +4,7 @@
 // Einheitliche Schnittstelle für alle Seiten. Entscheidet automatisch
 // zwischen Live-API (Worker + D1) und Mock-Fallback (window.ATLAS_DATA
 // + LocalStorage), damit die Seiten sowohl lokal als auch deployed
-// funktionieren.
+// funktionieren. data.js wird nur für den Mock-Modus nachgeladen.
 //
 // Modus (siehe config.js → apiMode):
 //   "auto" → probiert Live (/api/stats), fällt bei Fehler auf Mock
@@ -36,7 +36,7 @@
     if (srv.version)                                              cfg.version             = srv.version;
     if (srv.author && typeof srv.author === "object") {
       cfg.author = cfg.author || {};
-      for (const k of ["name", "github", "linkedin", "website", "instagram", "mastodon", "kofi"]) {
+      for (const k of ["name", "github", "linkedin", "website", "instagram", "mastodon", "kofi", "beer"]) {
         if (srv.author[k]) cfg.author[k] = srv.author[k];
       }
     }
@@ -50,25 +50,52 @@
     }
   }
 
-  async function probe() {
-    if (resolvedMode && configReady) return resolvedMode;
+  // Der Worker füllt #shell-header schon im HTML und markiert ihn mit data-ssr.
+  // Damit steht fest: Es gibt ein Backend. Ein kurzer Aussetzer von /api/config
+  // darf dann nie die Beispieldaten aus data.js als echte Preise zeigen.
+  const servedByWorker = !!document.querySelector("#shell-header[data-ssr]");
+
+  // Beispieldaten nur laden, wenn es wirklich kein Backend gibt (46 KB, die auf
+  // der Live-Seite niemand braucht). Pfad relativ zu diesem Skript, damit auch
+  // direkt im Browser geöffnete Dateien (file://) funktionieren.
+  const ownSrc = document.currentScript ? document.currentScript.src : "";
+  function loadMockData() {
+    if (window.ATLAS_DATA) return Promise.resolve();
+    return new Promise((resolve, reject) => {
+      const s = document.createElement("script");
+      s.src = ownSrc ? new URL("data.js", ownSrc).href : "data.js";
+      s.onload = () => resolve();
+      s.onerror = () => reject(new Error("mock-data-unavailable"));
+      document.head.appendChild(s);
+    });
+  }
+
+  // Mehrere API-Aufrufe starten gleichzeitig: alle teilen sich eine Probe
+  let probing = null;
+  function probe() {
+    if (resolvedMode && configReady) return Promise.resolve(resolvedMode);
+    return (probing ||= runProbe().finally(() => { probing = null; }));
+  }
+
+  async function runProbe() {
+    let mode = "mock";
     try {
       // /api/config liefert sowohl einen Lebens-Ping (→ live) als auch
       // die komplette Site-Config.
       const r = await fetch(`${base}/config`, { method: "GET" });
       if (r.ok) {
-        const srv = await r.json();
-        mergeServerConfig(srv);
-        resolvedMode = "live";
+        mergeServerConfig(await r.json());
+        mode = "live";
         console.info("[atlas] API live.");
       } else {
-        resolvedMode = "mock";
-        console.info("[atlas] API nicht OK — Mock-Fallback.");
+        console.info("[atlas] /api/config nicht OK.");
       }
     } catch {
-      resolvedMode = "mock";
-      console.info("[atlas] API nicht erreichbar — Mock-Fallback.");
+      console.info("[atlas] /api/config nicht erreichbar.");
     }
+    if (servedByWorker) mode = "live";
+    if (mode === "mock") await loadMockData();
+    resolvedMode = mode;
     configReady = true;
     window.ATLAS_MODE = resolvedMode;
     document.dispatchEvent(new CustomEvent("atlas:mode-ready", { detail: resolvedMode }));
@@ -138,6 +165,38 @@
       return { brewery: { ...b, successor: s ? { id: s.id, name: s.name } : null, predecessors }, prices };
     },
     async listStyles() { return { styles: window.ATLAS_DATA.styles }; },
+    // Vereinfachte Fassung von loadStyle() in src/styles.js
+    async getStyle(id) {
+      const d = window.ATLAS_DATA;
+      const style = d.styles.find((s) => s.id === id);
+      if (!style) return { error: "not-found" };
+      const num = (s) => parseFloat(String(s).replace(",", ".").replace(/\s*l$/i, ""));
+      const venues = d.breweries
+        .filter((b) => b.type !== "brewery" && !b.isHistorical && b.status !== "pending" && (b.styles || []).includes(id))
+        .map((b) => {
+          const p = d.prices
+            .filter((x) => x.breweryId === b.id && (x.styleId === id || (!x.styleId && b.styles.length === 1)))
+            .sort((x, y) => y.date.localeCompare(x.date));
+          const best = p.find((x) => Math.abs(num(x.size) - 0.25) < 0.001) || p[0];
+          return {
+            id: b.id, name: b.name, city: b.city, type: b.type,
+            typeLabel: { de: window.t("type." + b.type), en: window.t("type." + b.type) },
+            price: best ? { size: num(best.size), price: best.price, date: best.date } : null,
+          };
+        })
+        .sort((a, b) => (a.price ? a.price.price : 99) - (b.price ? b.price.price : 99));
+      const at025 = venues.filter((v) => v.price && Math.abs(v.price.size - 0.25) < 0.001).map((v) => v.price.price);
+      const ibus = d.styles.filter((s) => s.ibu != null).map((s) => s.ibu);
+      const avg = (xs) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : null);
+      const home = style.primaryBrewery && d.breweries.find((b) => b.id === style.primaryBrewery.id);
+      return {
+        style: { ...style, primaryBrewery: home ? { id: home.id, name: home.name, city: home.city, isHistorical: !!home.isHistorical } : null },
+        venues,
+        stats: { priced: at025.length, avgPrice025: avg(at025), avgIbu: ibus.length ? Math.round(avg(ibus)) : null },
+        sameBrewery: home ? d.styles.filter((s) => s.id !== id && s.primaryBrewery && s.primaryBrewery.id === home.id) : [],
+        similar: [],
+      };
+    },
     async listPrices() { return { prices: window.ATLAS_DATA.prices }; },
     async listEvents() { return { events: window.ATLAS_DATA.events }; },
     async getEvent(id) {
@@ -249,6 +308,7 @@
     listBreweries:    () => req("/breweries"),
     getBrewery:       (id) => req(`/breweries/${encodeURIComponent(id)}`),
     listStyles:       () => req("/styles"),
+    getStyle:         (id) => req(`/styles/${encodeURIComponent(id)}`),
     listPrices:       () => req("/prices"),
     listEvents:       () => req("/events"),
     getEvent:         (id) => req(`/events/${encodeURIComponent(id)}`),
@@ -340,6 +400,12 @@
 
   // ---- Öffentliche API: window.AtlasAPI ----
   async function call(method, ...args) {
+    // Backend steht fest: Anfrage und Config parallel holen. Das Ergebnis kommt
+    // trotzdem erst nach der Config zurück, darauf bauen die Seiten.
+    if (servedByWorker && LIVE[method]) {
+      const [result] = await Promise.all([LIVE[method](...args), probe()]);
+      return result;
+    }
     const mode = await probe();
     const impl = mode === "live" ? LIVE : MOCK;
     const fn = impl[method];
@@ -356,6 +422,7 @@
     listBreweries:      () => call("listBreweries"),
     getBrewery:         (id) => call("getBrewery", id),
     listStyles:         () => call("listStyles"),
+    getStyle:           (id) => call("getStyle", id),
     listPrices:         () => call("listPrices"),
     listEvents:         () => call("listEvents"),
     getEvent:           (id) => call("getEvent", id),
@@ -454,5 +521,5 @@
   };
 
   // Kick off probe so that the resolved mode is ready early
-  probe();
+  probe().catch((e) => console.error("[atlas]", e));
 })();

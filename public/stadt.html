@@ -29,9 +29,8 @@
 <meta name="twitter:image" content="https://altbieratlas.de/og-image.png" />
 <meta name="twitter:image:alt" content="Altbieratlas — interaktive Karte des Altbiers" />
 
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Bitter:ital,wght@0,400;0,500;0,600;0,700;1,400&family=Public+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="preload" href="/fonts/bitter-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="/fonts/public-sans-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
 
 <link rel="stylesheet" href="/styles.css" />
 <style>
@@ -120,7 +119,6 @@
 
 <script src="/config.js"></script>
 <script src="/i18n.js"></script>
-<script src="/data.js"></script>
 <script src="/api-client.js"></script>
 <script src="/shell.js"></script>
 <script>
@@ -259,7 +257,7 @@ function paint() {
       }
     });
     smallest.forEach((p, id) => pricesByBrewery.set(id, p));
-    quarter.forEach((p, id) => quarterByBrewery.set(id, Number(p.price)));
+    quarter.forEach((p, id) => window.atlasPriceIsFresh(p) && quarterByBrewery.set(id, Number(p.price)));
     paint();
   } catch (e) { /* SSR-/Mock-Inhalt bleibt stehen */ }
 })();
