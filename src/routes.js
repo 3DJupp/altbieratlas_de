@@ -8,6 +8,7 @@ import {
 import { normalizeHours, schemaOrgHours, hoursLinesDe } from "./hours.js";
 import { normalizeOffer, offerRow, OFFER_PUBLIC_SQL } from "./offers.js";
 import { indexableStyles } from "./styles.js";
+import { berlinToday } from "./termine.js";
 import { renameLinkStmts, postsLinking, fillRelatedBox, POST_PUBLIC_SQL } from "./posts.js";
 import {
   APP_VERSION,
@@ -16,7 +17,7 @@ import {
   verifyTurnstile, rateLimit, str, num, oneOf, formatEuro, currencyPosition, httpUrl, safeHref, assertNoMarkup, EMAIL_RE,
   clientIp, brewRow, sendConfirmationEmail, sendPasswordResetEmail, sendAdminNotification, sendAdminDigest,
   sendContactEmail, CONTACT_TOPICS,
-  siteConfig, STYLE_PUBLIC_SQL, NON_SERVING_TYPES, inComparisons, isHighlighted, isFreshPrice, priceCutoff,
+  siteConfig, STYLE_PUBLIC_SQL, NON_SERVING_TYPES, inComparisons, isHighlighted, isFreshPrice, priceCutoff, needsPriceCheck,
 } from "./utils.js";
 
 // Nominatim-User-Agent-E-Mail aus SITE_CONFIG.contactEmail
@@ -788,6 +789,33 @@ const CAPTCHA_FIELD = /^(cf-turnstile-response|g-recaptcha-response|h-captcha-re
 
 // POST /api/contributions
 // Body: { type, data, email?, submitterName?, turnstileToken? }
+// Vergleicht eine Preismeldung mit der jüngsten freigegebenen Meldung derselben Größe
+// und Sorte und merkt das Ergebnis für die Freigabe im Payload (_prevPrice, _prevDate,
+// _confirms). Meldungen aus „Stimmt der Preis noch?“ (via: "check") gelten für heute.
+// Liegt dieselbe Bestätigung schon offen, kommt deren ID zurück: Zehn Klicks sollen
+// nicht zehn Freigaben auslösen.
+async function markPriceReport(env, data) {
+  if (data.via === "check") data.date = berlinToday();
+  else delete data.via;
+  const { results } = await env.DB.prepare(
+    "SELECT price, date, size, style_id FROM prices WHERE brewery_id = ? AND status = 'approved' ORDER BY date DESC, price ASC"
+  ).bind(data.breweryId).all();
+  const size = sizeNum(data.size);
+  const prev = (results || []).find((p) => sameSlot(sizeNum(p.size), p.style_id, size, data.styleId));
+  if (!prev) return null;
+  data._prevPrice = Number(prev.price);
+  data._prevDate = String(prev.date).slice(0, 10);
+  data._confirms = Math.abs(data._prevPrice - Number(data.price)) < 0.005 && String(data.date) > data._prevDate;
+  if (data.via !== "check" || !data._confirms) return null;
+  const open = await env.DB.prepare(
+    `SELECT id FROM contributions
+     WHERE type = 'price' AND status = 'pending' AND json_valid(payload)
+       AND json_extract(payload, '$._confirms') = 1 AND json_extract(payload, '$.breweryId') = ?1
+       AND json_extract(payload, '$.size') = ?2 AND COALESCE(json_extract(payload, '$.styleId'), '') = ?3 LIMIT 1`
+  ).bind(data.breweryId, data.size, data.styleId || "").first();
+  return open?.id || null;
+}
+
 export async function postContribution(req, env, _params, ctx) {
   let body;
   try { body = await req.json(); }
@@ -812,7 +840,8 @@ export async function postContribution(req, env, _params, ctx) {
     submitterName = str(body.submitterName, { max: 100, name: "submitterName" });
     if (!body.data || typeof body.data !== "object") throw new Error("data: required");
     // Turnstile-/Captcha-Felder, die das Formular mitschickt, nie in den Payload
-    data = Object.fromEntries(Object.entries(body.data).filter(([k]) => !CAPTCHA_FIELD.test(k)));
+    // und keine Felder mit „_“: Die setzt nur der Server (_breweryName, _admin, _confirms …)
+    data = Object.fromEntries(Object.entries(body.data).filter(([k]) => !CAPTCHA_FIELD.test(k) && !k.startsWith("_")));
     if (email && !EMAIL_RE.test(email)) throw new Error("email: invalid");
     // Kein HTML in Community-Texten (landen nach Freigabe in Seiten und im Admin)
     assertNoMarkup(data);
@@ -874,6 +903,11 @@ export async function postContribution(req, env, _params, ctx) {
     } catch {}
   }
 
+  if (type === "price") {
+    const openId = await markPriceReport(env, data);
+    if (openId) return json({ ok: true, id: openId, status: "pending", duplicate: true });
+  }
+
   // Auto-Geocoding: fehlende Koordinaten für neue Brauereien ableiten
   if (type === "brewery" && (data.lat == null || data.lng == null) && data.city) {
     const q = encodeURIComponent([data.name, data.city, data.country || "DE"].filter(Boolean).join(", "));
@@ -894,9 +928,7 @@ export async function postContribution(req, env, _params, ctx) {
   }
 
   // Einreichung aus einer gültigen Admin-Sitzung → im Payload markieren; dafür
-  // gibt es weder Sofort-Benachrichtigung noch Digest-Eintrag. Ein vom Client
-  // mitgeschicktes _admin zählt nie.
-  delete data._admin;
+  // gibt es weder Sofort-Benachrichtigung noch Digest-Eintrag.
   if (parseCookies(req)["atlas_session"]) {
     const auth = await requireAdmin(req, env).catch(() => ({ ok: false }));
     if (auth.ok) data._admin = auth.username;
@@ -913,8 +945,9 @@ export async function postContribution(req, env, _params, ctx) {
     if (ctx?.waitUntil) ctx.waitUntil(mailPromise);
   }
   // Admin sofort informieren — unabhängig davon, ob eine E-Mail angegeben wurde,
-  // außer der Admin hat selbst eingereicht
-  if (!data._admin) {
+  // außer der Admin hat selbst eingereicht oder jemand bestätigt per Klick nur den
+  // bekannten Preis: Das sind viele kleine Meldungen, die stehen im Digest.
+  if (!data._admin && !(data.via === "check" && data._confirms)) {
     const notifyPromise = sendAdminNotification(env, { type, id, data, email, submitterName });
     if (ctx?.waitUntil) ctx.waitUntil(notifyPromise);
   }
@@ -2849,12 +2882,12 @@ export async function getUntappdBrewery(req, env, { id }) {
 // / und /ranglisten erhalten zusätzlich das DB-lastMod-Datum, falls neuer.
 export const PAGE_DATES = {
   "/":           "2026-12-27",
-  "/ranglisten": "2026-12-27",
+  "/ranglisten": "2026-12-28",
   "/wissen":     "2026-12-27",
   "/sorten":     "2026-12-27",
   "/termine":    "2026-12-27",
   "/rivalen":    "2026-12-27",
-  "/beitragen":  "2026-12-27",
+  "/beitragen":  "2026-12-28",
   "/staedte":    "2026-12-27",
   "/kooperation": "2026-12-27",
   "/magazin":    "2026-12-27",
@@ -3280,9 +3313,16 @@ export async function serveOrt(req, env, params = {}) {
           </div>
           ${hero ? `
             <div class="price-hero">
-              <div class="label">Aktuell ${escHtml(fmtSizeDe(hero.size))}</div>
+              <div class="label">Aktuell · ${escHtml(fmtSizeDe(hero.size))}${hero.style_name ? ` · ${escHtml(hero.style_name)}` : ""}</div>
               <div class="big">${escHtml(formatEuro(hero.price))}</div>
               <div class="small">gemeldet ${escHtml(fmtDateDe(hero.date))}</div>
+              ${!row.is_historical && needsPriceCheck(hero) ? `<div class="price-check" id="price-check">
+                <p>Stimmt der Preis noch?</p>
+                <div class="pc-actions">
+                  <a class="btn" rel="nofollow" href="/beitragen?typ=preis&brauerei=${escHtml(encodeURIComponent(row.id))}">Stimmt noch</a>
+                  <a class="btn" rel="nofollow" href="/beitragen?typ=preis&brauerei=${escHtml(encodeURIComponent(row.id))}">Neuer Preis</a>
+                </div>
+              </div>` : ""}
             </div>` : ""}
         </div>
       </div>

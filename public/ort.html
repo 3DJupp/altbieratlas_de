@@ -72,6 +72,20 @@
 }
 .price-hero .small { font-size: 12px; color: var(--ink-muted); margin-top: 8px; font-family: var(--font-ui); font-variant-numeric: tabular-nums; }
 
+.price-check { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--rule); font-size: 13px; }
+.price-check p { margin: 0 0 8px; color: var(--ink-soft); }
+.price-check .pc-actions { display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
+.price-check .pc-actions input {
+  width: 96px; min-height: 40px; padding: 6px 10px; text-align: right;
+  font: inherit; font-size: 16px; color: var(--ink);
+  background: var(--bg); border: 1px solid var(--rule); border-radius: var(--radius);
+}
+.price-check .btn { min-height: 40px; }
+.price-check .pc-more { margin: 10px 0 0; font-size: 12px; }
+.price-check .pc-error { color: #9b1f1f; margin: 8px 0 0; }
+html[data-theme="dark"] .price-check .pc-error { color: #e08a7a; }
+.price-check .pc-ts:not(:empty) { margin-top: 8px; }
+
 /* Ort-Photo / Avatar */
 .ort-photo-wrap {
   display: flex; align-items: flex-start; gap: 22px; margin-bottom: 4px;
@@ -206,6 +220,7 @@
 @media (max-width: 900px) {
   .brewery-head { grid-template-columns: 1fr; }
   .price-hero { text-align: left; }
+  .price-check .pc-actions { justify-content: flex-start; }
   .grid-2col { grid-template-columns: 1fr; gap: 24px; padding-top: 24px; padding-bottom: 24px; }
   .price-log-row { grid-template-columns: 1fr auto; gap: 6px 14px; }
   .price-log-row .src { grid-column: 1 / -1; order: 3; }
@@ -302,6 +317,10 @@ const isSsr = root.dataset.ssr === "1";
   const sizeNum = (s) => parseFloat(String(s).replace(",", ".").replace(/\s*l$/i, ""));
   const latest = prices.find((p) => Math.abs(sizeNum(p.size) - 0.25) < 0.001)
               || prices.reduce((best, p) => (!best || sizeNum(p.size) < sizeNum(best.size) - 0.001 ? p : best), null);
+  // „Stimmt der Preis noch?“ ab 30 Tagen, wie PRICE_CHECK_DAYS in src/utils.js
+  const PRICE_CHECK_DAYS = 30;
+  const askPrice = !!latest && !b.isHistorical
+    && latest.date.slice(0, 10) <= new Date(Date.now() - PRICE_CHECK_DAYS * 864e5).toISOString().slice(0, 10);
   const lang = window.__atlasLang;
   const styleName = (id) => (id && allStyles.find((s) => s.id === id)?.name) || "";
 
@@ -422,6 +441,10 @@ const isSsr = root.dataset.ssr === "1";
               <div class="label" id="b-price-label">${window.t("brewery.current")}${window.formatSize(latest.size)}${styleName(latest.styleId) ? ` · ${styleName(latest.styleId)}` : ""}</div>
               <div class="big" id="b-price-val">${window.formatEuro(latest.price)}</div>
               <div class="small" id="b-price-date">${window.t("brewery.reported")}${window.formatDate(latest.date)}</div>
+              ${askPrice ? `<div class="price-check" id="price-check" aria-live="polite">
+                <div id="pc-body"></div>
+                <div class="pc-ts" id="pc-turnstile"></div>
+              </div>` : ''}
             </div>
           ` : ''}
         </div>
@@ -642,13 +665,92 @@ const isSsr = root.dataset.ssr === "1";
         <div class="price-log-row">
           <span class="date">${window.formatDate(p.date)}</span>
           <span class="src">${translateSource(p.source)}</span>
-          <span class="sz">${window.formatSize(p.size)}</span>
+          <span class="sz">${window.formatSize(p.size)}${styleName(p.styleId) ? ` · ${styleName(p.styleId)}` : ""}</span>
           <span class="p">${window.formatEuro(p.price)}</span>
         </div>
       `).join('') || `<p style="color:var(--ink-muted);padding:20px">${window.t('brewery.noPriceReports')}</p>`;
     }
   }
   document.addEventListener('atlas:lang-changed', () => { updateBreweryTexts(); drawChart(); });
+
+  // „Stimmt der Preis noch?“: Bestätigung oder neuer Preis direkt aus der Preisbox.
+  // Beides ist eine normale Preismeldung (POST /api/contributions) und läuft durch die
+  // Freigabe. Die Bot-Prüfung lädt erst beim ersten Klick.
+  if (askPrice) {
+    const body = document.getElementById("pc-body");
+    // Schon gemeldet? Zwei Wochen nicht noch einmal fragen, danach ist entschieden
+    const recent = new Date(Date.now() - 14 * 864e5).toISOString().slice(0, 10);
+    let state = window.atlasSubs.list().some((s) => s.tp === "price" && s.br === b.id && s.dt >= recent) ? "done" : "ask";
+    let errorKey = "", typed = "", bot = null;
+    const formUrl = `/beitragen?typ=preis&brauerei=${encodeURIComponent(b.id)}`;
+
+    function paintCheck() {
+      const t = window.t;
+      const err = errorKey ? `<p class="pc-error" role="alert">${t(errorKey)}</p>` : "";
+      const off = state === "sending" ? " disabled" : "";
+      if (state === "done") {
+        body.innerHTML = `<p>${t("priceCheck.thanks")}</p><p class="pc-more"><a href="/ranglisten#gesucht">${t("contrib.wantedLink")}</a></p>`;
+      } else if (state === "form") {
+        body.innerHTML = `<form id="pc-form" novalidate>
+          <p><label for="pc-price">${t("priceCheck.newLabel").replace("{size}", window.formatSize(latest.size))}</label></p>
+          <div class="pc-actions">
+            <input id="pc-price" type="text" inputmode="decimal" autocomplete="off" placeholder="${window.formatPrice(latest.price)}" />
+            <button class="btn btn-primary" type="submit">${t("priceCheck.send")}</button>
+          </div>
+          ${err}
+          <p class="pc-more"><a rel="nofollow" href="${formUrl}">${t("priceCheck.other")}</a></p>
+        </form>`;
+        const input = document.getElementById("pc-price");
+        input.value = typed;
+        input.addEventListener("input", () => { typed = input.value; });
+        document.getElementById("pc-form").addEventListener("submit", (e) => {
+          e.preventDefault();
+          const n = parseFloat(typed.replace(",", ".").replace(/[^0-9.]/g, ""));
+          if (!(n >= 0.5 && n <= 50)) { errorKey = "priceCheck.invalid"; paintCheck(); document.getElementById("pc-price").focus(); return; }
+          sendCheck(Math.round(n * 100) / 100, "form");
+        });
+      } else {
+        body.innerHTML = `<p>${t(state === "sending" ? "priceCheck.sending" : "priceCheck.question")}</p>
+          <div class="pc-actions">
+            <button class="btn" type="button" id="pc-yes"${off}>${t("priceCheck.yes")}</button>
+            <button class="btn" type="button" id="pc-new"${off}>${t("priceCheck.new")}</button>
+          </div>${err}`;
+        document.getElementById("pc-yes").addEventListener("click", () => sendCheck(latest.price, "ask"));
+        document.getElementById("pc-new").addEventListener("click", () => {
+          state = "form"; errorKey = ""; paintCheck();
+          document.getElementById("pc-price").focus();
+        });
+      }
+    }
+
+    async function sendCheck(price, back) {
+      if (state === "sending" || state === "done") return;
+      state = "sending"; errorKey = ""; paintCheck();
+      try {
+        bot ||= window.atlasTurnstile("#pc-turnstile", window.ATLAS_CONFIG.turnstileSiteKey, "contribute");
+        const res = await bot.send((turnstileToken) => window.AtlasAPI.submitContribution({
+          type: "price",
+          data: { breweryId: b.id, price, size: latest.size, date: window.atlasHours.berlinNow().date, via: "check",
+            ...(latest.styleId ? { styleId: latest.styleId } : {}) },
+          lang: window.__atlasLang || "de",
+          turnstileToken,
+        }));
+        window.atlasTrack("contribution_submit", { type: "price", via: "price_check" });
+        window.atlasSubs.push({ ...(res && res.id ? { id: res.id } : {}), tp: "price", br: b.id,
+          sm: `${b.name} · ${b.city} · ${window.formatEuro(price)} ${window.formatSize(latest.size)}`,
+          dt: new Date().toISOString().slice(0, 10) });
+        state = "done";
+        document.getElementById("pc-turnstile").hidden = true;
+      } catch (e) {
+        console.error("[price-check]", e);
+        state = back;
+        errorKey = e.status === 429 ? "priceCheck.tooMany" : "contrib.error";
+      }
+      paintCheck();
+    }
+    paintCheck();
+    document.addEventListener("atlas:lang-changed", paintCheck);
+  }
 
   // Google-Bewertung (aus dem höchstens 30 Tage alten Cache, kommt mit /api/breweries/:id).
   // Nur Sterne-Schnitt und Anzahl, keine Review-Texte; „Google" bleibt sichtbar.

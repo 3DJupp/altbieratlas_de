@@ -250,7 +250,9 @@ function renderStats() {
   strip.style.setProperty("--stat-cols", sizes.length + 2);
 }
 
-let currentTab = "prices";
+// /ranglisten#gesucht öffnet direkt „Preis gesucht“ (Link aus Dankestexten)
+let currentTab = location.hash === "#gesucht" ? "wanted" : "prices";
+document.querySelectorAll(".tab-bar button").forEach((b) => b.classList.toggle("active", b.dataset.tab === currentTab));
 let currentSize = null; // wird von initSizeToggle gesetzt (Zahl oder null für "Andere")
 let currentDir = "asc";
 let currentStyle = ""; // "" = alle Sorten, sonst Sorten-ID
@@ -326,6 +328,7 @@ document.getElementById("style-filter").addEventListener("change", (e) => {
     document.getElementById("st-br").textContent = breweries.length;
     document.getElementById("st-pr").textContent = prices.length;
 
+    updateControls();
     render();
   } catch (e) {
     console.error(e);

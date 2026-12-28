@@ -2,7 +2,7 @@
 // Altbieratlas — Worker-Utilities
 // ============================================================
 
-export const APP_VERSION = "0.19.0";
+export const APP_VERSION = "0.20.0";
 
 import { mapsLink } from "./googlePlaces.js";
 
@@ -25,6 +25,12 @@ export function priceCutoff(now = new Date()) {
   return d.toISOString().slice(0, 10);
 }
 export const isFreshPrice = (p, now) => !!p && String(p.date || "").slice(0, 10) >= priceCutoff(now);
+
+// Ab diesem Alter fragt die Ortsseite „Stimmt der Preis noch?“. Gleicher Wert in
+// public/ort.html (test/price-check.test.mjs vergleicht beide).
+export const PRICE_CHECK_DAYS = 30;
+export const needsPriceCheck = (p, now = Date.now()) =>
+  !!p && String(p.date || "").slice(0, 10) <= new Date(now - PRICE_CHECK_DAYS * 864e5).toISOString().slice(0, 10);
 
 // WHERE-Bedingung für öffentlich sichtbare Sorten (Tabellen-Alias s). Hängt eine
 // Sorte an Orten (Primär-Ort oder brewery_styles), braucht mindestens einer davon
@@ -423,6 +429,9 @@ function _emailDataRows(type, data, de) {
     ...f(de ? "Größe" : "Size", data.size),
     ...f(de ? "Sorte" : "Beer", data._styleName || data.styleId),
     ...f(de ? "Datum" : "Date", data.date),
+    // Vergleich mit der letzten Meldung nur für den Admin (deutsch), siehe markPriceReport()
+    ...f(de ? "Bisher" : "Previously", data._prevPrice != null
+      ? `${formatEuro(data._prevPrice, de ? "de" : "en")} (${data._prevDate})${data._confirms ? (de ? ", bestätigt" : ", confirmed") : ""}` : null),
     ...f(de ? "Hinweis" : "Notes", data.notes),
   ];
   if (type === "brewery") {
