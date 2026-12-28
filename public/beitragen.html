@@ -258,6 +258,7 @@ html[data-theme="dark"] .submit-error { color: #f0a0a0; background: #3a1414; }
         <div class="check">✓</div>
         <h2 data-i18n="contrib.thanks">Danke! Dein Beitrag wird geprüft.</h2>
         <p style="color:var(--ink-soft)" data-i18n="contrib.thanksSub">Nach der Freigabe erscheint er öffentlich auf dem Atlas.</p>
+        <p style="margin-top:8px"><a href="/ranglisten#gesucht" data-i18n="contrib.wantedLink">Diesen Orten fehlt noch ein Preis →</a></p>
         <div style="margin-top:16px;display:flex;gap:10px">
           <a class="btn" href="/" data-i18n="contrib.toMap">Zur Karte</a>
           <button class="btn btn-ghost" id="another" data-i18n="contrib.another">Weiteren Beitrag erfassen</button>
@@ -392,18 +393,6 @@ function handleSizeChange(sel) {
   if (!customInput) return;
   customInput.style.display = sel.value === "custom" ? "" : "none";
   if (sel.value === "custom") customInput.focus();
-}
-
-// ============ Submissions-Cookie ============
-function getSubsCookie() {
-  try {
-    const m = document.cookie.match(/(?:^|; )atlas_subs=([^;]*)/);
-    return m ? JSON.parse(decodeURIComponent(m[1])) : [];
-  } catch { return []; }
-}
-function pushSubsCookie(entry) {
-  const entries = [entry, ...getSubsCookie()].slice(0, 8);
-  document.cookie = `atlas_subs=${encodeURIComponent(JSON.stringify(entries))};max-age=${60 * 60 * 24 * 90};path=/;samesite=lax`;
 }
 
 // ============ Turnstile ============
@@ -787,7 +776,7 @@ document.getElementById("contrib-form").addEventListener("submit", async (e) => 
                       : apiType === "event"      ? { ed: data.eventDate || "" }
                       : {};
     // id: für den Status-Abgleich in „Deine Beiträge“ (GET /api/contributions/status)
-    pushSubsCookie({ ...(res && res.id ? { id: res.id } : {}), tp: apiType, sm: summary.trim(), dt: new Date().toISOString().slice(0, 10), ...cookieExtra });
+    window.atlasSubs.push({ ...(res && res.id ? { id: res.id } : {}), tp: apiType, sm: summary.trim(), dt: new Date().toISOString().slice(0, 10), ...(apiType === "price" ? { br: data.breweryId } : {}), ...cookieExtra });
 
     document.getElementById("contrib-form").style.display = "none";
     document.getElementById("thanks").classList.add("visible");
@@ -834,7 +823,7 @@ const escHtml = (v) => String(v).replace(/[&<>"']/g, (ch) => ({ "&": "&amp;", "<
 
 function renderRecent() {
   const t = window.t;
-  const list = getSubsCookie();
+  const list = window.atlasSubs.list();
   const el = document.getElementById("recent-list");
   if (!list.length) {
     el.innerHTML = `<p style="color:var(--ink-muted);font-size:14px">${t("contrib.recentEmpty")}</p>`;
@@ -863,7 +852,7 @@ function renderRecent() {
 }
 
 async function refreshRecentStatus() {
-  const list = getSubsCookie();
+  const list = window.atlasSubs.list();
   const ids = list.map((c) => c.id).filter(Boolean);
   renderRecent(); // Einträge ohne ID sofort „unbekannt“, die anderen „lädt“
   if (!ids.length) return;

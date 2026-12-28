@@ -1,11 +1,11 @@
 {
   "name": "altbieratlas",
-  "version": "0.19.0",
+  "version": "0.20.0",
   "description": "Die interaktive Karte des Altbiers — Cloudflare Workers + D1",
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "wrangler dev",
+    "dev": "wrangler dev --local-upstream localhost:8787",
     "deploy": "wrangler deploy",
     "db:create": "wrangler d1 create ${D1_DATABASE_NAME:-altbieratlas}",
     "db:setup": "bash scripts/db-setup.sh",

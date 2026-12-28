@@ -380,6 +380,22 @@ window.atlasLatestPrices = function (prices, size) {
   return out;
 };
 
+// ---- Eigene Einreichungen (Cookie, 90 Tage, höchstens acht) ----
+// Für „Deine Beiträge“ auf /beitragen und damit die Ortsseite nach einer
+// Preismeldung nicht gleich wieder fragt. Einträge: id, tp, sm, dt, br (Ort).
+window.atlasSubs = {
+  list() {
+    try {
+      const m = document.cookie.match(/(?:^|; )atlas_subs=([^;]*)/);
+      return m ? JSON.parse(decodeURIComponent(m[1])) : [];
+    } catch { return []; }
+  },
+  push(entry) {
+    const entries = [entry, ...this.list()].slice(0, 8);
+    document.cookie = `atlas_subs=${encodeURIComponent(JSON.stringify(entries))};max-age=${60 * 60 * 24 * 90};path=/;samesite=lax`;
+  },
+};
+
 // In Vergleichen zählen nur Meldungen der letzten drei Jahre (wie isFreshPrice()
 // in src/utils.js); auf der Ortsseite bleiben ältere mit Datum sichtbar.
 window.atlasPriceIsFresh = function (p) {

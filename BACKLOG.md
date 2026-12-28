@@ -7,9 +7,6 @@ Offene Punkte, grob nach Wichtigkeit sortiert. Erledigtes wird gelöscht, nicht 
 - **Stadtteilseiten.** In einer Stadt mit vielen Orten suchen Leute nach Stadtteilen. Dafür
   fehlt ein Feld am Ort (`breweries.district`, aus der Adresse vorschlagen, im Admin
   bestätigen). Seiten erst ab etwa vier Orten je Stadtteil, sonst zu dünn.
-- **Preise auffrischen.** Auf der Ortsseite bei Meldungen älter als ein Jahr fragen „Stimmt
-  der Preis noch?“ mit zwei Knöpfen (stimmt, neuer Preis). Ein „stimmt“ ist eine Meldung
-  mit heutigem Datum und läuft durch die Moderation.
 - **Mitwirkende zurückholen.** In der Freigabe-Mail auf Orte in derselben Stadt hinweisen,
   denen ein Preis fehlt. Nur in der ohnehin verschickten Mail, kein Newsletter.
 - **Englisch serverseitig.** `/en/…` mit übersetztem HTML für Startseite, `/wissen`,

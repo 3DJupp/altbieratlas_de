@@ -1,4 +1,4 @@
-# Altbieratlas · v0.19.0
+# Altbieratlas · v0.20.0
 
 Die interaktive Karte des Altbiers — betrieben als **Cloudflare Worker + D1**.
 
@@ -509,6 +509,12 @@ Maps-Link, ohne Review-Texte; fehlt der Cache-Eintrag oder ist er älter als
   und `Menu`/`Offer`-Preisen, dazu `BreadcrumbList` mit Stadt-Zwischenstufe
 - Preisbox: jüngste 0,25-l-Meldung, sonst die kleinste gemeldete Größe; der
   Preisverlauf (SVG-Chart) zeigt genau diese Größe und Sorte
+- **„Stimmt der Preis noch?“**: Ist die angezeigte Meldung älter als 30 Tage
+  (`PRICE_CHECK_DAYS`), lässt sie sich in der Preisbox mit einem Klick bestätigen oder durch
+  einen neuen Preis ersetzen. Beides ist eine normale Preismeldung (`via: "check"`, Datum
+  setzt der Server) und läuft durch die Freigabe. Gleiche offene Bestätigungen fasst der
+  Server zusammen; sie stehen im Digest, lösen aber keine Sofort-Mail aus. Turnstile lädt
+  erst beim Klick
 - **Preise je Sorte** (`prices.style_id`, optional): Führt ein Ort mehrere Alts
   (z. B. Alt und Alkoholfrei), steht die Sorte an jeder Preismeldung. Eine Meldung
   ohne Sorte zählt für alle Sorten derselben Größe, eine neuere verdrängt sie
@@ -616,7 +622,8 @@ ergänzt. Dieselbe Regel gilt für Admin-Eingaben und noch einmal bei der Ausgab
   Meldungen der letzten drei Jahre (`isFreshPrice()` in `src/utils.js`,
   `window.atlasPriceIsFresh()` in `shell.js`). Ältere bleiben mit Datum auf der Ortsseite
 - **Preis gesucht**: alle aktiven Orte ohne Preismeldung aus den letzten drei Jahren, nach Stadt sortiert, je
-  mit Link „Preis melden" (`/beitragen?typ=preis&brauerei=<id>`)
+  mit Link „Preis melden" (`/beitragen?typ=preis&brauerei=<id>`); direkt erreichbar über
+  `/ranglisten#gesucht`
 - Jüngste Meldung je Ort **und Sorte**; Filter nach Sorte (nur Sorten mit Preismeldungen)
 - Top 10 (0,25 l), Kennzahlen und Meta-Description werden serverseitig gerendert;
   JSON-LD mit `ItemList` und `Dataset` (Altbier-Preise, Lizenz CC BY-SA 4.0)

@@ -1761,6 +1761,10 @@ function renderContribCards(items, host, status) {
             ${c.adminNotes ? `<span>· ${window.t("admin.note")}: ${esc(c.adminNotes)}</span>` : ""}
             ${status === "approved" && c.resultLive === false ? `<span class="tag">${window.t("admin.resultGone")}</span>` : ""}
           </div>
+          ${c.type === "price" && c.payload._prevPrice != null ? `<div class="contrib-prev" style="margin-bottom:8px;font-size:14px">${
+            window.t(c.payload._confirms ? "admin.priceConfirms" : "admin.pricePrev")
+              .replace("{price}", window.formatEuro(c.payload._prevPrice)).replace("{date}", window.formatDate(c.payload._prevDate))
+              .replace("{new}", window.formatEuro(c.payload.price))}</div>` : ""}
           <div class="payload">${esc(payload)}</div>
           ${placeId ? `
             <div class="contrib-place" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:8px;font-size:13px">
