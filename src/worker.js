@@ -154,6 +154,8 @@ const ROUTES = [
   ["DELETE", "/api/admin/breweries/:id",                   R.adminDeleteBrewery],
   ["GET",    "/api/admin/breweries/:id/place-search",      R.adminPlaceSearch],
   ["DELETE", "/api/admin/breweries/:id/untappd-cache",     R.adminClearUntappdCache],
+  ["GET",    "/api/admin/breweries/:id/district-suggestion", R.adminDistrictSuggestion],
+  ["POST",   "/api/admin/districts",                       R.adminApplyDistricts],
   ["GET",    "/api/admin/translation-gaps",                R.adminTranslationGaps],
   ["POST",   "/api/admin/google-ratings/refresh",          R.adminRefreshGoogleRatings],
   ["POST",   "/api/admin/google-places/backfill",          R.adminPlacesBackfill],
@@ -574,7 +576,7 @@ async function handle(request, env, ctx) {
     }
   }
 
-  // /stadt/<slug> — SSR Stadt-Landingpage (Meta + JSON-LD + server-gerenderte Liste)
+  // /stadt/<slug> und /stadt/<slug>/<stadtteil> — SSR Stadt-Landingpage (Meta + JSON-LD + server-gerenderte Liste)
   if (url.pathname.startsWith("/stadt/") && request.method === "GET" && env.ASSETS) {
     try {
       const res = await R.serveCity(request, env);

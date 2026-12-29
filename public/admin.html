@@ -307,6 +307,10 @@
                 <input name="city" type="text" maxlength="100" required placeholder="Düsseldorf" />
               </div>
               <div class="field" style="margin:0">
+                <label data-i18n="admin.fieldDistrict">Stadtteil</label>
+                <input name="district" type="text" maxlength="80" />
+              </div>
+              <div class="field" style="margin:0">
                 <label data-i18n="admin.fieldCountry">Land</label>
                 <input name="country" type="text" maxlength="5" placeholder="DE" value="DE" />
               </div>
@@ -372,6 +376,7 @@
               <span id="google-ratings-msg" style="font-size:12px;color:var(--ink-muted)"></span>
               <button class="btn" id="places-backfill-open" type="button" style="font-size:12px" data-i18n="admin.placesBackfill">Place IDs nachtragen</button>
               <button class="btn" id="pin-check-open" type="button" style="font-size:12px" data-i18n="admin.pinCheck">Pins prüfen</button>
+              <button class="btn" id="districts-open" type="button" style="font-size:12px" data-i18n="admin.districts">Stadtteile</button>
               <button class="btn" id="google-ratings-refresh" type="button" style="font-size:12px" data-i18n="admin.googleRatingsRefresh">Google-Bewertungen abrufen</button>
             </div>
           </div>
@@ -1003,6 +1008,10 @@
           <input id="edit-city" type="text" maxlength="100" />
         </div>
         <div class="field" style="margin:0">
+          <label data-i18n="admin.fieldDistrict">Stadtteil</label>
+          <input id="edit-district" type="text" maxlength="80" />
+        </div>
+        <div class="field" style="margin:0">
           <label data-i18n="admin.fieldCountry">Land</label>
           <input id="edit-country" type="text" maxlength="5" placeholder="DE" />
         </div>
@@ -1188,6 +1197,24 @@
       <div class="edit-actions">
         <button class="btn btn-ghost" id="edit-cancel" data-i18n="common.cancel">Abbrechen</button>
         <button class="btn btn-approve" id="edit-save" data-i18n="admin.editSave">Speichern</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Stadtteile vorschlagen und bestätigen -->
+  <div class="edit-dialog" id="districts-dialog">
+    <div class="box" style="max-width:900px;width:96vw;max-height:90vh;overflow-y:auto">
+      <h3 data-i18n="admin.districtsTitle">Stadtteile bestätigen</h3>
+      <p style="font-size:13px;color:var(--ink-muted);margin-bottom:12px" data-i18n="admin.districtsIntro">Vorschläge aus den Koordinaten (OpenStreetMap) für Orte ohne Stadtteil. Namen bei Bedarf ändern, Haken entfernen, dann übernehmen. Ab vier aktiven, geprüften Orten entsteht eine eigene Seite.</p>
+      <div id="districts-progress" role="status" style="font-size:13px;margin-bottom:6px"></div>
+      <div id="districts-pages" style="font-size:13px;color:var(--ink-muted);margin-bottom:10px"></div>
+      <div style="overflow:auto"><table class="brewery-table" id="districts-table" style="display:none;font-size:12px">
+        <thead><tr><th></th><th data-i18n="admin.colName">Name</th><th data-i18n="admin.colCity">Stadt</th><th data-i18n="admin.fieldDistrict">Stadtteil</th></tr></thead>
+        <tbody></tbody>
+      </table></div>
+      <div class="edit-actions">
+        <button class="btn btn-ghost" id="districts-close" data-i18n="admin.placeDismiss">Schließen</button>
+        <button class="btn btn-approve" id="districts-apply" disabled></button>
       </div>
     </div>
   </div>
@@ -1961,6 +1988,107 @@ document.getElementById("pin-check-open").addEventListener("click", async () => 
   }
 });
 
+// Stadtteile: Vorschläge nacheinander holen (Nominatim erlaubt eine Anfrage pro
+// Sekunde), der Admin prüft die Tabelle und speichert alles auf einmal.
+// MIN_DISTRICT_PLACES wie in src/routes.js.
+const DISTRICT_MIN = 4;
+const dtDialog = document.getElementById("districts-dialog");
+let dtRows = [], dtAll = [], dtRun = 0;
+function dtSummary() {
+  const chosen = dtRows.filter((r) => r.checked && r.district);
+  const counts = new Map();
+  const add = (city, district) => {
+    const key = window.atlasSlug(city) + "/" + window.atlasSlug(district);
+    counts.set(key, { label: `${city}-${district}`, n: (counts.get(key)?.n || 0) + 1 });
+  };
+  const counted = (b) => b.verified && !b.isHistorical && b.status === "approved";
+  dtAll.filter((b) => b.district && counted(b)).forEach((b) => add(b.city, b.district));
+  chosen.filter((r) => counted(r.b)).forEach((r) => add(r.b.city, r.district));
+  const pages = [...counts.values()].filter((c) => c.n >= DISTRICT_MIN).sort((a, b) => b.n - a.n);
+  document.getElementById("districts-pages").textContent = pages.length
+    ? t("admin.districtsPages") + " " + pages.map((p) => `${p.label} (${p.n})`).join(", ") : "";
+  const apply = document.getElementById("districts-apply");
+  apply.textContent = t("admin.districtsApply").replace("{n}", chosen.length);
+  apply.disabled = !chosen.length;
+}
+function dtAddRow(r) {
+  const tr = document.createElement("tr");
+  tr.innerHTML = `
+    <td><input type="checkbox" style="width:auto" aria-label="${pbEsc(r.b.name)}"${r.checked ? " checked" : ""}></td>
+    <td><a href="/ort/${encodeURIComponent(r.b.id)}" target="_blank">${pbEsc(r.b.name)}</a><div style="color:var(--ink-muted)">${pbEsc(r.b.address)}</div></td>
+    <td>${pbEsc(r.b.city)}</td>
+    <td><input type="text" maxlength="80" style="min-width:140px" aria-label="${pbEsc(t("admin.fieldDistrict"))}: ${pbEsc(r.b.name)}" value="${pbEsc(r.district)}">${r.note ? `<div class="status-pending">${pbEsc(r.note)}</div>` : ""}</td>`;
+  const [box, name] = tr.querySelectorAll("input");
+  box.addEventListener("change", () => { r.checked = box.checked; dtSummary(); });
+  name.addEventListener("input", () => { r.district = name.value.trim(); box.checked = r.checked = !!r.district; dtSummary(); });
+  document.querySelector("#districts-table tbody").appendChild(tr);
+}
+document.getElementById("districts-close").addEventListener("click", () => { dtRun++; dtDialog.classList.remove("visible"); });
+document.getElementById("districts-open").addEventListener("click", async () => {
+  const run = ++dtRun;
+  const progress = document.getElementById("districts-progress");
+  const table = document.getElementById("districts-table");
+  dtDialog.querySelectorAll("[data-i18n]").forEach((el) => { el.textContent = t(el.getAttribute("data-i18n")); });
+  dtRows = []; dtAll = [];
+  table.style.display = "none";
+  table.querySelector("tbody").innerHTML = "";
+  dtSummary();
+  progress.textContent = t("common.loading");
+  dtDialog.classList.add("visible");
+  try {
+    dtAll = (await window.AtlasAPI.admin.listBreweries()).breweries || [];
+  } catch (e) { progress.textContent = t("admin.errorPrefix") + e.message; return; }
+  if (run !== dtRun) return;
+  // Nur Städte, in denen überhaupt eine Stadtteilseite entstehen kann
+  const perCity = {};
+  dtAll.forEach((b) => { if (!b.isHistorical && b.status === "approved") perCity[b.city] = (perCity[b.city] || 0) + 1; });
+  const open = dtAll.filter((b) => !b.district && b.status === "approved" && perCity[b.city] >= DISTRICT_MIN)
+    .sort((a, b) => perCity[b.city] - perCity[a.city] || a.city.localeCompare(b.city, "de"));
+  if (!open.length) { progress.textContent = t("admin.districtsNone"); dtSummary(); return; }
+  table.style.display = "";
+  let failed = 0;
+  for (let i = 0; i < open.length; i++) {
+    progress.textContent = t("admin.districtsLoading").replace("{i}", i + 1).replace("{n}", open.length);
+    const b = open[i], started = Date.now();
+    let district = "", note = "";
+    try {
+      const s = await window.AtlasAPI.admin.districtSuggestion(b.id);
+      district = s.suggestion || "";
+      // Andere Stadt als eingetragen: nicht vorauswählen, der Pin stimmt vermutlich nicht
+      if (s.city && window.atlasSlug(s.city) !== window.atlasSlug(b.city)) note = t("admin.districtsOtherCity").replace("{city}", s.city);
+    } catch (e) { console.error("[stadtteile]", b.id, e); failed++; note = t("admin.districtsFailed"); }
+    if (run !== dtRun) return;
+    const r = { b, district, note, checked: !!district && !note };
+    dtRows.push(r);
+    dtAddRow(r);
+    dtSummary();
+    if (i < open.length - 1) await new Promise((ok) => setTimeout(ok, Math.max(0, 1100 - (Date.now() - started))));
+    if (run !== dtRun) return;
+  }
+  progress.textContent = t("admin.districtsDone").replace("{n}", open.length) + (failed ? ` · ${failed} × ${t("admin.districtsFailed")}` : "");
+});
+document.getElementById("districts-apply").addEventListener("click", async (e) => {
+  const items = dtRows.filter((r) => r.checked && r.district).map((r) => ({ id: r.b.id, district: r.district }));
+  if (!items.length) return;
+  dtRun++; // laufendes Nachladen beenden, es zählt der Stand der Tabelle
+  const progress = document.getElementById("districts-progress");
+  e.target.disabled = true;
+  try {
+    const res = await window.AtlasAPI.admin.applyDistricts(items);
+    progress.textContent = t("admin.districtsSaved").replace("{n}", res.updated);
+    document.querySelector("#districts-table tbody").innerHTML = "";
+    document.getElementById("districts-table").style.display = "none";
+    items.forEach((x) => { const b = dtAll.find((v) => v.id === x.id); if (b) b.district = x.district; });
+    dtRows = [];
+    dtSummary();
+    cachedBreweries = null;
+    loadBreweriesTable();
+  } catch (err) {
+    progress.textContent = t("admin.errorPrefix") + (err.detail?.detail || err.message);
+    dtSummary();
+  }
+});
+
 // Place-ID-Backfill: Probelauf portionsweise, Anzeige als Tabelle,
 // Speichern nur der angehakten sicheren Treffer nach Bestätigung
 const pbDialog = document.getElementById("places-backfill-dialog");
@@ -2122,6 +2250,7 @@ async function loadBreweriesTable() {
       <tr data-id="${b.id}"
           data-name="${(b.name || "").replace(/"/g, "&quot;")}"
           data-city="${(b.city || "").replace(/"/g, "&quot;")}"
+          data-district="${(b.district || "").replace(/"/g, "&quot;")}"
           data-country="${(b.country || "DE").replace(/"/g, "&quot;")}"
           data-type="${b.type || ""}"
           data-status="${b.status || ""}"
@@ -2226,6 +2355,7 @@ async function openEditDialog(id, rowEl) {
   document.getElementById("edit-name").value          = rowEl.dataset.name || "";
   document.getElementById("edit-short").value         = rowEl.dataset.short || "";
   document.getElementById("edit-city").value          = rowEl.dataset.city || "";
+  document.getElementById("edit-district").value      = rowEl.dataset.district || "";
   document.getElementById("edit-country").value       = rowEl.dataset.country || "DE";
   document.getElementById("edit-type").value          = rowEl.dataset.type || "brewpub";
   document.getElementById("edit-status").value        = rowEl.dataset.status || "pending";
@@ -2525,6 +2655,7 @@ document.getElementById("edit-save").addEventListener("click", async () => {
   const name           = document.getElementById("edit-name").value.trim();
   const short          = document.getElementById("edit-short").value.trim() || null;
   const city           = document.getElementById("edit-city").value.trim();
+  const district       = document.getElementById("edit-district").value.trim() || null;
   const country        = document.getElementById("edit-country").value.trim() || "DE";
   const type           = document.getElementById("edit-type").value;
   const status         = document.getElementById("edit-status").value;
@@ -2579,7 +2710,7 @@ document.getElementById("edit-save").addEventListener("click", async () => {
   ])) return;
   try {
     const patch = {
-      name, short, city, country, type, status, address, maps_url: mapsUrl,
+      name, short, city, district, country, type, status, address, maps_url: mapsUrl,
       google_place_id: placeId,
       untappd_id: untappdRaw === "" ? null : parseInt(untappdRaw, 10),
       google_rating_hidden: googleRatingHidden,
@@ -2606,6 +2737,7 @@ document.getElementById("edit-save").addEventListener("click", async () => {
     row.dataset.name           = name;
     row.dataset.short          = short || "";
     row.dataset.city           = city;
+    row.dataset.district       = district || "";
     row.dataset.country        = country;
     row.dataset.type           = type;
     row.dataset.status         = status;
@@ -4260,6 +4392,7 @@ document.getElementById("add-brewery-form").addEventListener("submit", async (e)
       short:          fd.get("short").trim() || null,
       type:           fd.get("type"),
       city:           fd.get("city").trim(),
+      district:       fd.get("district").trim() || null,
       country:        fd.get("country").trim() || "DE",
       address:        fd.get("address").trim() || null,
       maps_url:       fd.get("maps_url").trim() || null,

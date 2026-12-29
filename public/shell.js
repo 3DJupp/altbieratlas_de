@@ -380,6 +380,12 @@ window.atlasLatestPrices = function (prices, size) {
   return out;
 };
 
+// Slug einer Stadt oder eines Stadtteils, muss mit citySlug() in src/routes.js übereinstimmen
+window.atlasSlug = (name) => String(name || "").toLowerCase()
+  .replace(/ä/g, "ae").replace(/ö/g, "oe").replace(/ü/g, "ue").replace(/ß/g, "ss")
+  .normalize("NFD").replace(/[\u0300-\u036f]/g, "")
+  .replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+
 // ---- Eigene Einreichungen (Cookie, 90 Tage, höchstens acht) ----
 // Für „Deine Beiträge“ auf /beitragen und damit die Ortsseite nach einer
 // Preismeldung nicht gleich wieder fragt. Einträge: id, tp, sm, dt, br (Ort).

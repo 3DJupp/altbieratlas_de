@@ -302,6 +302,7 @@ export async function getBrewery(req, env, { id }) {
       googleOpeningHours: base.openingHours ? null : google.hours,
       successor: successor || null,
       predecessors: predecessors.results,
+      districtSlug: await districtSlugOf(env, row),
       // Überschrift über den Sorten aus dem Ortstyp ("Was hier ausgeschenkt wird" …)
       typeHeader: row.type_header_de || row.type_header_en
         ? { de: row.type_header_de || null, en: row.type_header_en || null }
@@ -1647,6 +1648,10 @@ export async function adminUpdateBrewery(req, env, { id }) {
   for (const k of ["opening_hours_note_de", "opening_hours_note_en"]) {
     if (k in body) body[k] = body[k] ? String(body[k]).trim().slice(0, 500) || null : null;
   }
+  if ("district" in body) {
+    try { body.district = districtName(body.district); }
+    catch (e) { return error(400, "validation-failed", { detail: e.message }); }
+  }
   for (const k of ["website", "maps_url"]) {
     if (k in body) {
       try { body[k] = httpUrl(body[k], { max: k === "website" ? 500 : 1000, name: k }); }
@@ -1663,6 +1668,7 @@ export async function adminUpdateBrewery(req, env, { id }) {
   const values = [];
   const allow = {
     name: "name", short: "short_name", type: "type", city: "city", country: "country",
+    district: "district",
     address: "address", maps_url: "maps_url", lat: "lat", lng: "lng", founded: "founded",
     website: "website", description_de: "description_de", description_en: "description_en",
     verified: "verified", status: "status", logo_key: "logo_key", is_historical: "is_historical",
@@ -1844,6 +1850,58 @@ export async function adminRefreshGoogleRatings(req, env) {
   const body = await req.json().catch(() => ({}));
   const summary = await refreshRatings(env, { limit: body?.limit, minAgeHours: 1, delayMs: 50 });
   return json({ ok: true, ...summary });
+}
+
+// ---------- Stadtteile ----------
+// Name prüfen: Er steht in Links, Titeln und JSON-LD, deshalb ohne Markup-Zeichen.
+function districtName(v) {
+  const s = str(v, { max: 80, name: "district" });
+  if (!s) return null;
+  if (/[<>"&/]/.test(s) || !citySlug(s)) throw new Error("district: ungültige Zeichen");
+  return s.replace(/\s+/g, " ");
+}
+
+// GET /api/admin/breweries/:id/district-suggestion → { suggestion, city }
+// Stadtteil aus den Koordinaten des Orts (Nominatim, Feld „suburb“ = amtlicher
+// Stadtteil). Speichert nichts, der Admin bestätigt. Ein Ort je Aufruf; das
+// Admin-Panel hält Nominatims Grenze von einer Anfrage pro Sekunde ein.
+export async function adminDistrictSuggestion(req, env, { id }) {
+  const auth = await requireAdmin(req, env);
+  if (!auth.ok) return auth.res;
+  const row = await env.DB.prepare("SELECT lat, lng FROM breweries WHERE id = ?").bind(id).first();
+  if (!row) return error(404, "not-found");
+  const u = new URL("https://nominatim.openstreetmap.org/reverse");
+  for (const [k, v] of Object.entries({ format: "jsonv2", addressdetails: "1", "accept-language": "de", lat: row.lat, lon: row.lng })) u.searchParams.set(k, v);
+  try {
+    const r = await fetch(u.toString(), {
+      headers: { "User-Agent": `Altbieratlas/1.0 (${contactEmail(env)})`, "Accept": "application/json" },
+      cf: { cacheTtl: 86400, cacheEverything: true },
+    });
+    if (!r.ok) return error(502, "geocoder-unreachable");
+    const a = (await r.json()).address || {};
+    return json({ suggestion: a.suburb || null, city: a.city || a.town || a.village || a.municipality || null });
+  } catch {
+    return error(502, "geocoder-unreachable");
+  }
+}
+
+// POST /api/admin/districts  { items: [{ id, district }] }
+// Bestätigte Stadtteile gesammelt speichern: eine Mutation, ein IndexNow-Ping.
+export async function adminApplyDistricts(req, env) {
+  const auth = await requireAdmin(req, env);
+  if (!auth.ok) return auth.res;
+  const body = await req.json().catch(() => null);
+  const items = body?.items;
+  if (!Array.isArray(items) || !items.length || items.length > 200) return error(400, "invalid-items");
+  let stmts;
+  try {
+    stmts = items.map((x) => env.DB.prepare("UPDATE breweries SET district = ?, updated_at = datetime('now') WHERE id = ?")
+      .bind(districtName(x?.district), str(x?.id, { required: true, max: 80, name: "id" })));
+  } catch (e) {
+    return error(400, "validation-failed", { detail: e.message });
+  }
+  const res = await env.DB.batch(stmts);
+  return json({ ok: true, updated: res.reduce((n, r) => n + (r.meta?.changes || 0), 0) });
 }
 
 // GET /api/admin/google-places/pin-check
@@ -2614,7 +2672,7 @@ export async function adminCreateBrewery(req, env) {
   const body = await req.json().catch(() => null);
   if (!body) return error(400, "invalid-json");
 
-  let id, name, shortName, type, city, country, address, mapsUrl, lat, lng, founded, website, descDe, descEn, successorId;
+  let id, name, shortName, type, city, country, district, address, mapsUrl, lat, lng, founded, website, descDe, descEn, successorId;
   try {
     id        = str(body.id,             { required: true, max: 80,   name: "id" });
     name      = str(body.name,           { required: true, max: 200,  name: "name" });
@@ -2622,6 +2680,7 @@ export async function adminCreateBrewery(req, env) {
     type      = str(body.type,           { required: true, max: 50,   name: "type" });
     city      = str(body.city,           { required: true, max: 100,  name: "city" });
     country   = str(body.country,        { max: 5,    name: "country" }) || "DE";
+    district  = districtName(body.district);
     address   = str(body.address,        { max: 300,  name: "address" });
     mapsUrl   = httpUrl(body.maps_url,   { max: 1000, name: "maps_url" });
     lat       = num(body.lat,            { required: true, min: -90,  max: 90,  name: "lat" });
@@ -2646,10 +2705,10 @@ export async function adminCreateBrewery(req, env) {
 
   await env.DB.prepare(
     `INSERT INTO breweries
-       (id, name, short_name, type, city, country, address, maps_url, lat, lng,
+       (id, name, short_name, type, city, country, district, address, maps_url, lat, lng,
         founded, website, description_de, description_en, is_historical, successor_id, verified, status)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 'approved')`
-  ).bind(id, name, shortName || null, type, city, country, address || null, mapsUrl || null,
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 'approved')`
+  ).bind(id, name, shortName || null, type, city, country, district, address || null, mapsUrl || null,
          lat, lng, founded, website || null, descDe || null, descEn || null,
          isHistorical, successorId || null).run();
   return json({ ok: true, id }, { status: 201 });
@@ -2909,7 +2968,7 @@ export async function sitemap(req, env) {
   const styleIds = await indexableStyles(env).catch(() => []);
   let lastMod = null;
   const today = new Date().toISOString().slice(0, 10);
-  const cities = await cityIndex(env);
+  const [cities, districts] = await Promise.all([cityIndex(env), districtIndex(env)]);
   try {
     const [bRes, eRes, pRes] = await Promise.all([
       env.DB.prepare(
@@ -2950,7 +3009,7 @@ export async function sitemap(req, env) {
     <priority>${priority}</priority>
   </url>`;
     }),
-    ...Object.keys(cities).map((slug) => `
+    ...[...Object.keys(cities), ...districtPaths(districts)].map((slug) => `
   <url>
     <loc>${esc(base + "/stadt/" + slug)}</loc>
     <lastmod>${lastMod ? lastMod.slice(0, 10) : today}</lastmod>
@@ -3169,6 +3228,7 @@ export async function serveOrt(req, env, params = {}) {
   const ogImageUrl = `https://altbieratlas.de/api/og/ort?id=${encodeURIComponent(row.id)}`;
   const slug = citySlug(row.city);
   const cityUrl = slug ? `https://altbieratlas.de/stadt/${slug}` : null;
+  const dSlug = await districtSlugOf(env, row);
 
   // Jüngste Meldung je Größe und Sorte — das ist der Preis, der für Besucher zählt.
   // Eine Meldung ohne Sorte zählt für jede Sorte derselben Größe (siehe sameSlot).
@@ -3265,7 +3325,8 @@ export async function serveOrt(req, env, params = {}) {
         "itemListElement": [
           { "@type": "ListItem", "position": 1, "name": "Altbieratlas", "item": "https://altbieratlas.de/" },
           ...(cityUrl ? [{ "@type": "ListItem", "position": 2, "name": `Altbier in ${row.city}`, "item": cityUrl }] : []),
-          { "@type": "ListItem", "position": cityUrl ? 3 : 2, "name": row.name, "item": pageUrl },
+          ...(dSlug ? [{ "@type": "ListItem", "position": 3, "name": `Altbier in ${row.city}-${row.district}`, "item": `${cityUrl}/${dSlug}` }] : []),
+          { "@type": "ListItem", "position": 2 + (cityUrl ? 1 : 0) + (dSlug ? 1 : 0), "name": row.name, "item": pageUrl },
         ],
       },
     ],
@@ -3290,6 +3351,7 @@ export async function serveOrt(req, env, params = {}) {
         <nav class="breadcrumb" aria-label="Breadcrumb">
           <a href="/">Karte</a><span>›</span>
           ${cityUrl ? `<a href="/stadt/${escHtml(slug)}">${escHtml(row.city)}</a>` : `<span>${escHtml(row.city)}</span>`}
+          ${dSlug ? `<span>›</span> <a href="/stadt/${escHtml(slug)}/${escHtml(dSlug)}">${escHtml(row.district)}</a>` : ""}
           <span>›</span> <span>${escHtml(row.name)}</span>
         </nav>
         <div class="brewery-head">
@@ -3794,6 +3856,45 @@ export async function cityIndex(env) {
   return out;
 }
 
+// ---------- Stadtteilseiten ----------
+// Ein Stadtteil bekommt erst ab so vielen aktiven Orten eine Seite, sonst ist sie zu dünn.
+export const MIN_DISTRICT_PLACES = 4;
+
+// { <stadt-slug>: { <stadtteil-slug>: { city, district, total, current } } }, auch
+// Stadtteile unter der Grenze (dafür hasDistrictPage()). city begrenzt auf eine Stadt.
+export async function districtIndex(env, city = null) {
+  const out = {};
+  try {
+    const { results } = await env.DB.prepare(
+      `SELECT city, district, COUNT(*) AS total,
+              SUM(CASE WHEN is_historical = 0 THEN 1 ELSE 0 END) AS current
+       FROM breweries WHERE status = 'approved' AND verified = 1 AND district IS NOT NULL
+         AND (?1 IS NULL OR city = ?1)
+       GROUP BY city, district ORDER BY current DESC, district ASC`
+    ).bind(city).all();
+    for (const r of results || []) {
+      const c = citySlug(r.city), d = citySlug(r.district);
+      if (!c || !d) continue;
+      const e = ((out[c] ||= {})[d] ||= { city: r.city, district: r.district, total: 0, current: 0 });
+      e.total += r.total;
+      e.current += r.current;
+    }
+  } catch (e) { console.warn("[stadtteile]", e?.message || e); }
+  return out;
+}
+export const hasDistrictPage = (e) => !!e && e.current >= MIN_DISTRICT_PLACES;
+
+// Pfade aller Stadtteilseiten ("stadt/stadtteil") für Sitemap und llms.txt
+export const districtPaths = (index) => Object.entries(index).flatMap(([c, ds]) =>
+  Object.entries(ds).filter(([, e]) => hasDistrictPage(e)).map(([d]) => `${c}/${d}`));
+
+// Slug der Stadtteilseite eines Orts, null = es gibt (noch) keine
+async function districtSlugOf(env, row) {
+  if (!row.district) return null;
+  const d = citySlug(row.district);
+  return hasDistrictPage((await districtIndex(env, row.city))[citySlug(row.city)]?.[d]) ? d : null;
+}
+
 // Eigene Einleitung einer Stadt: derselbe Text wie i18n city.lede.<slug>
 // (test/shell.test.mjs vergleicht beide), sonst tauscht der Browser ihn aus.
 export const CITY_LEDE = {
@@ -3802,7 +3903,10 @@ export const CITY_LEDE = {
 
 export async function serveCity(req, env) {
   const url = new URL(req.url);
-  const slug = (url.pathname.split("/")[2] || "").toLowerCase();
+  const [, , rawSlug = "", rawDistrict = "", ...rest] = url.pathname.split("/");
+  const slug = rawSlug.toLowerCase();
+  const dSlug = rawDistrict.toLowerCase();
+  if (rest.length) return new Response("Not found", { status: 404 });
   const index = await cityIndex(env);
   const entry = index[slug];
   if (!entry) {
@@ -3816,13 +3920,22 @@ export async function serveCity(req, env) {
     return new Response("Not found", { status: 404 });
   }
   const city = entry.city;
+  const districts = (await districtIndex(env, city))[slug] || {};
+  const district = dSlug ? districts[dSlug]?.district : null;
+  if (dSlug) {
+    if (!district) return new Response("Not found", { status: 404 });
+    // Bekannter Stadtteil unter der Grenze: vorübergehend auf die Stadt leiten
+    if (!hasDistrictPage(districts[dSlug])) return Response.redirect(`${url.origin}/stadt/${slug}`, 302);
+  }
+  // Name der Seite: „Stadt“ oder „Stadt-Stadtteil“
+  const place = district ? `${city}-${district}` : city;
 
   let rows = [];
   let priceRows = [];
   try {
     const [bRes, pRes] = await Promise.all([
       env.DB.prepare(
-        "SELECT id, name, type, is_historical, highlighted, highlighted_until FROM breweries WHERE status = 'approved' AND verified = 1 AND LOWER(city) = LOWER(?) ORDER BY is_historical ASC, name ASC"
+        "SELECT id, name, type, address, district, is_historical, highlighted, highlighted_until FROM breweries WHERE status = 'approved' AND verified = 1 AND LOWER(city) = LOWER(?) ORDER BY is_historical ASC, name ASC"
       ).bind(city).all(),
       // Alle Meldungen der Orte dieser Stadt, neueste zuerst
       env.DB.prepare(
@@ -3838,7 +3951,9 @@ export async function serveCity(req, env) {
 
   // Karte: jüngster Preis der kleinsten gemeldeten Größe (nicht jeder Ort hat 0,25 l).
   // Durchschnitt: nur 0,25 l, nur aktuelle Orte mit Ausschank, damit er vergleichbar bleibt.
-  const averaged = new Set(rows.filter((r) => !r.is_historical && inComparisons(r)).map((r) => r.id));
+  const cityRows = rows;
+  if (district) rows = rows.filter((r) => citySlug(r.district) === dSlug);
+  const averaged = new Set(cityRows.filter((r) => !r.is_historical && inComparisons(r)).map((r) => r.id));
   const priceByBrewery = new Map();
   const quarterByBrewery = new Map();
   for (const p of priceRows) {
@@ -3850,26 +3965,29 @@ export async function serveCity(req, env) {
       quarterByBrewery.set(p.brewery_id, p);
     }
   }
-  const priceVals = [...quarterByBrewery.values()].filter((p) => isFreshPrice(p)).map((p) => Number(p.price));
-  const avgPrice = priceVals.length
-    ? priceVals.reduce((a, b) => a + b, 0) / priceVals.length
-    : null;
+  const mean = (xs) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : null);
+  const inPlace = new Set(rows.map((r) => r.id));
+  const fresh = [...quarterByBrewery.values()].filter((p) => isFreshPrice(p));
+  const priceVals = fresh.filter((p) => inPlace.has(p.brewery_id)).map((p) => Number(p.price));
+  const avgPrice = mean(priceVals);
+  const cityAvg = mean(fresh.map((p) => Number(p.price)));
 
   const assetUrl = new URL(req.url);
   assetUrl.pathname = "/stadt.html";
   const assetRes = await env.ASSETS.fetch(new Request(assetUrl.toString(), req));
   if (!assetRes.ok) return assetRes;
 
-  const pageUrl = `https://altbieratlas.de/stadt/${slug}`;
+  const cityPageUrl = `https://altbieratlas.de/stadt/${slug}`;
+  const pageUrl = district ? `${cityPageUrl}/${dSlug}` : cityPageUrl;
   const current = rows.filter((r) => !r.is_historical);
   const historical = rows.filter((r) => r.is_historical);
-  const title = fitTitle(`Altbier in ${city}: Brauereien, Kneipen & Preise`,
-    `Altbier in ${city}: Kneipen & Preise`, `Altbier in ${city}`);
+  const title = fitTitle(`Altbier in ${place}: Brauereien, Kneipen & Preise`,
+    `Altbier in ${place}: Kneipen & Preise`, `Altbier in ${place}`);
   // Als Frage formuliert: "was kostet ein altbier in düsseldorf" ist laut
   // Bing/Search Console eine der häufigsten Suchen ohne passende Seite.
   const metaDesc = avgPrice
-    ? `Was kostet ein Altbier in ${city}? 0,25 l im Schnitt ${formatEuro(avgPrice)} (${priceVals.length} Orte). Alle ${current.length} Brauereien, Kneipen und Händler mit aktuellen Preisen.`
-    : `Altbier in ${city}: ${rows.length} Brauereien, Ausschankorte und Händler mit aktuellen Preisen im Altbieratlas.`;
+    ? `Was kostet ein Altbier in ${place}? 0,25 l im Schnitt ${formatEuro(avgPrice)} (${priceVals.length} Orte). Alle ${current.length} Brauereien, Kneipen und Händler mit aktuellen Preisen.`
+    : `Altbier in ${place}: ${rows.length} Brauereien, Ausschankorte und Händler mit aktuellen Preisen im Altbieratlas.`;
 
   const TYPE_DE = {
     brewpub: "Brauereien & Ausschank", brewery: "Brauereien & Ausschank", taproom: "Brauereien & Ausschank",
@@ -3883,13 +4001,14 @@ export async function serveCity(req, env) {
       (hl ? `<span class="cc-partner">Partner</span>` : "") +
       `<span class="cc-name">${escHtml(r.name)}</span>` +
       `<span class="cc-type">${escHtml(TYPE_DE[r.type] || r.type || "")}</span>` +
+      (district && r.address ? `<span class="cc-addr">${escHtml(String(r.address).split(",")[0])}</span>` : "") +
       (p ? `<span class="cc-price">${escHtml(formatEuro(p.price))} <span style="opacity:.55;font-size:11px">/ ${escHtml(fmtSizeDe(p.size))}</span></span>` : "") +
       `</a>`;
   };
   // Hervorgehobene (gekennzeichnete) Partner zuerst, sonst alphabetisch wie gehabt
   const venuesHtml = current.length
     ? [...current].sort((a, b) => isHighlighted(b) - isHighlighted(a)).map(cardHtml).join("")
-    : `<p class="city-empty">Noch keine aktiven Orte in ${escHtml(city)} im Atlas. <a href="/beitragen?typ=ort">Ort eintragen →</a></p>`;
+    : `<p class="city-empty">Noch keine aktiven Orte in ${escHtml(place)} im Atlas. <a href="/beitragen?typ=ort">Ort eintragen →</a></p>`;
   const historicalHtml = historical.map(cardHtml).join("");
 
   // Querverlinkung: ohne interne Links bleiben Stadtseiten verwaiste Seiten.
@@ -3898,11 +4017,38 @@ export async function serveCity(req, env) {
     .map(([s, e]) => `<a href="/stadt/${escHtml(s)}">Altbier in ${escHtml(e.city)}</a>`)
     .join("");
 
-  const lede = CITY_LEDE[slug] || `Alle Brauereien, Ausschankorte und Händler mit Altbier in ${city}` +
-    (avgPrice
-      ? ` — im Schnitt kostet ein 0,25 l Alt hier ${formatEuro(avgPrice)}.`
-      : ".") +
-    ` Die Preise stammen aus Meldungen der Community und werden laufend aktualisiert.`;
+  // Stadtteile als Links: auf der Stadtseite alle, im Stadtteil die übrigen und zurück
+  // zur ganzen Stadt. Das Client-Script lässt sie stehen und übersetzt nur „Ganz …“.
+  const districtLinks = Object.entries(districts)
+    .filter(([d, e]) => d !== dSlug && hasDistrictPage(e))
+    .map(([d, e]) => `<a href="/stadt/${escHtml(slug)}/${escHtml(d)}">${escHtml(e.district)} <span class="n">${e.current}</span></a>`)
+    .join("");
+  const districtsHtml = (district ? `<a href="/stadt/${escHtml(slug)}" data-all>Ganz ${escHtml(city)}</a>` : "") + districtLinks;
+
+  // Einleitung in beiden Sprachen: Der Browser nimmt beim Umschalten data-lede-de/-en
+  // (Städte mit eigenem Text in CITY_LEDE kommen dort aus i18n).
+  const ledeIn = (lang) => {
+    const de = lang === "de", eur = (v) => formatEuro(v, lang);
+    const avgIsUseful = priceVals.length > 1;
+    if (district) {
+      return (de
+        ? `${current.length} Orte mit Altbier in ${place}, mit Adresse und zuletzt gemeldetem Preis.`
+        : `${current.length} places with Altbier in ${place}, with address and latest reported price.`) +
+        (avgIsUseful ? (de
+          ? ` Ein 0,25 l Alt kostet hier im Schnitt ${eur(avgPrice)}, in ganz ${city} ${eur(cityAvg)}.`
+          : ` A 0.25 l Alt costs ${eur(avgPrice)} here on average, ${eur(cityAvg)} across ${city}.`) : "") +
+        (de ? " Die Preise stammen aus Meldungen der Community." : " Prices come from community reports.");
+    }
+    if (de) {
+      return CITY_LEDE[slug] || `Alle Brauereien, Ausschankorte und Händler mit Altbier in ${city}` +
+        (avgPrice ? ` — im Schnitt kostet ein 0,25 l Alt hier ${eur(avgPrice)}.` : ".") +
+        ` Die Preise stammen aus Meldungen der Community und werden laufend aktualisiert.`;
+    }
+    return `All breweries, taprooms and shops with Altbier in ${city}` +
+      (avgPrice ? ` — a 0.25 l Alt costs ${eur(avgPrice)} here on average.` : ".") +
+      ` Prices come from community reports and are updated continuously.`;
+  };
+  const lede = ledeIn("de");
 
   const ld = JSON.stringify({
     "@context": "https://schema.org",
@@ -3911,7 +4057,7 @@ export async function serveCity(req, env) {
         "@type": "CollectionPage",
         "@id": pageUrl + "#page",
         "url": pageUrl,
-        "name": `Altbier in ${city}`,
+        "name": `Altbier in ${place}`,
         "description": metaDesc,
         "inLanguage": "de",
       },
@@ -3920,7 +4066,8 @@ export async function serveCity(req, env) {
         "itemListElement": [
           { "@type": "ListItem", "position": 1, "name": "Altbieratlas", "item": "https://altbieratlas.de/" },
           { "@type": "ListItem", "position": 2, "name": "Städte", "item": "https://altbieratlas.de/staedte" },
-          { "@type": "ListItem", "position": 3, "name": `Altbier in ${city}`, "item": pageUrl },
+          { "@type": "ListItem", "position": 3, "name": `Altbier in ${city}`, "item": cityPageUrl },
+          ...(district ? [{ "@type": "ListItem", "position": 4, "name": `Altbier in ${place}`, "item": pageUrl }] : []),
         ],
       },
       {
@@ -3945,8 +4092,13 @@ export async function serveCity(req, env) {
   html = html.replace(/(<meta name="twitter:title" content=")[^"]*(" id="meta-tw-title")/, (m, a, b) => `${a}${escHtml(title)}${b}`);
   html = html.replace(/(<meta name="twitter:description" content=")[^"]*(" id="meta-tw-desc")/, (m, a, b) => `${a}${escHtml(metaDesc)}${b}`);
   // H1, Lede und server-gerenderte Listen
-  html = html.replace(/<h1 id="city-h1">[^<]*<\/h1>/, () => `<h1 id="city-h1">${escHtml("Altbier in " + city)}</h1>`);
-  html = html.replace(/<p class="lede" id="city-lede"><\/p>/, () => `<p class="lede" id="city-lede">${escHtml(lede)}</p>`);
+  html = html.replace(/<h1 id="city-h1">[^<]*<\/h1>/, () => `<h1 id="city-h1">${escHtml("Altbier in " + place)}</h1>`);
+  html = html.replace(/<p class="lede" id="city-lede"><\/p>/, () =>
+    `<p class="lede" id="city-lede" data-lede-de="${escHtml(lede)}" data-lede-en="${escHtml(ledeIn("en"))}">${escHtml(lede)}</p>`);
+  if (districtsHtml) {
+    html = html.replace('<nav class="city-links city-districts" id="city-districts" hidden></nav>',
+      () => `<nav class="city-links city-districts" id="city-districts" aria-label="Stadtteile">${districtsHtml}</nav>`);
+  }
   // Kennzahlen wie paint() in stadt.html
   if (rows.length) {
     html = html.replace('id="city-stats" hidden style="--stat-cols:2"', `id="city-stats" style="--stat-cols:${avgPrice ? 2 : 1}"`)
@@ -3979,7 +4131,7 @@ export async function serveCity(req, env) {
   // Stadtname für das Client-Script hinterlegen (kein hartkodierter Slug mehr)
   html = html.replace(
     /<body>/,
-    () => `<body data-city="${escHtml(city)}" data-city-slug="${escHtml(slug)}">`,
+    () => `<body data-city="${escHtml(city)}" data-city-slug="${escHtml(slug)}"${district ? ` data-district="${escHtml(district)}"` : ""}>`,
   );
 
   html = html.replace("</head>", `<script type="application/ld+json">${ldSafe(ld)}</script>\n</head>`);
