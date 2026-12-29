@@ -1,4 +1,4 @@
-# Altbieratlas · v0.20.0
+# Altbieratlas · v0.21.0
 
 Die interaktive Karte des Altbiers — betrieben als **Cloudflare Worker + D1**.
 
@@ -551,6 +551,14 @@ Maps-Link, ohne Review-Texte; fehlt der Cache-Eintrag oder ist er älter als
 - Querverlinkung „Weitere Städte" auf jeder Stadtseite; zusätzlich verlinkt der
   Footer site-weit die bis zu fünf größten Städte mit mehr als einem aktiven Ort
   (Daten via `/api/config`), dahinter „Weitere →“ auf die Übersicht `/staedte`
+- **Stadtteilseiten** unter `/stadt/<stadt>/<stadtteil>`: gleiche Vorlage, nur die Orte des
+  Stadtteils, mit Straße je Ort und dem Durchschnittspreis im Vergleich zur ganzen Stadt.
+  Eine Seite entsteht ab vier aktiven, geprüften Orten (`MIN_DISTRICT_PLACES`), darunter
+  leitet die Adresse vorübergehend (302) auf die Stadt. Links auf der Stadtseite und im
+  Brotkrumenpfad der Orte, dazu Sitemap, `llms.txt` und IndexNow
+- **Stadtteile pflegen**: Admin → *Brauereien* → „Stadtteile“ schlägt sie aus den
+  Koordinaten vor (Nominatim, Feld `suburb`, eine Anfrage pro Sekunde), gespeichert wird erst
+  nach Bestätigung. Einzeln geht es im Bearbeiten-Dialog. Feld: `breweries.district`
 - `/staedte`: Übersicht aller Städte (SSR-Liste, `ItemList`-JSON-LD); `/stadt` und
   `/stadt/` leiten per 301 dorthin
 
@@ -687,7 +695,7 @@ ergänzt. Dieselbe Regel gilt für Admin-Eingaben und noch einmal bei der Ausgab
 - Mock-Modus: ohne Backend läuft das UI auf Seed-Daten aus `data.js`
 
 ### SEO & Auffindbarkeit
-- **Kanonische URLs**: `/ort/<slug>` und `/stadt/<slug>`; alle Altformen leiten
+- **Kanonische URLs**: `/ort/<slug>` und `/stadt/<slug>` (dazu `/stadt/<slug>/<stadtteil>`); alle Altformen leiten
   mit genau einem 301 weiter (keine Redirect-Ketten)
 - **Navigation im HTML**: Header und Footer stehen schon im Server-HTML (`src/shell.js`),
   `renderShell()` macht sie danach bedienbar. Crawler ohne JavaScript finden damit alle
@@ -882,6 +890,8 @@ wurden und damit an der Prüfung der API vorbeigehen.
 | GET/POST | `/api/admin/users` | Admins auflisten / anlegen |
 | DELETE | `/api/admin/users/:username` | Admin löschen (nicht sich selbst, nicht den letzten) |
 | PUT | `/api/admin/users/me/password` | Eigenes Passwort ändern (`{ current, password }`) |
+| GET | `/api/admin/breweries/:id/district-suggestion` | Stadtteil aus den Koordinaten vorschlagen (`{ suggestion, city }`), speichert nichts |
+| POST | `/api/admin/districts` | Bestätigte Stadtteile speichern `{ items: [{ id, district }] }` (max. 200) |
 | GET | `/api/admin/google-places/pin-check` | Abstand DB-Pin ↔ Google je Ort mit Place ID aus dem Cache (`{ threshold, missing, items }`), größter zuerst |
 | DELETE | `/api/admin/breweries/:id` | Brauerei löschen |
 | GET | `/api/admin/events` | Alle Events |

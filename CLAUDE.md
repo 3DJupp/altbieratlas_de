@@ -55,6 +55,7 @@ Browser
       ├─ /, /ranglisten, /wissen, /sorten → SEO.serveIndex/serveRanglisten/serveWissen/serveSorten (SSR, Fallback: statisch)
       ├─ /sorten/<id> → serveStyle (src/styles.js, SSR)
       ├─ /termine → serveTermine (src/termine.js, SSR); /event without id → 301 /termine
+      ├─ /stadt/<slug>, /stadt/<slug>/<stadtteil> → serveCity (SSR)
       ├─ /magazin, /magazin/<slug> → serveMagazin/servePost (src/posts.js, SSR)
       ├─ /impressum.html     → R.serveImpressum() (SSI: site_settings injected into HTML)
       ├─ /<page> (no .html) → 301 redirect to /<page>.html (known pages only, not /)
@@ -111,6 +112,8 @@ Magazine (`posts`, `src/posts.js`): admin-written articles at `/magazin/<slug>`,
 Pure breweries (venue type `brewery`) don't pour and are left out of every comparison (price rankings, averages, „Preis gesucht“, Google ranking): use `inComparisons()` (`src/utils.js`) on the server and `window.atlasInComparisons()` (`shell.js`) in the browser, never a hand-written type check. Comparisons also ignore reports older than three years: `isFreshPrice()` / `priceCutoff()` (`src/utils.js`) and `window.atlasPriceIsFresh()` (`shell.js`); averages use the latest report per venue (`window.atlasLatestPrices()`), never all reports. Venue pages still show older prices with their date, and such venues are listed under „Preis gesucht“.
 
 Price check („Stimmt der Preis noch?“ in the venue page's price box, reports older than `PRICE_CHECK_DAYS`, defined in `src/utils.js` and mirrored in `public/ort.html`) posts a normal price contribution with `via: "check"`; `markPriceReport()` (`src/routes.js`) dates it today, compares every price report with the latest approved one (`_prevPrice`, `_prevDate`, `_confirms`, shown in admin and mails) and returns the ID of an identical open confirmation instead of storing a second one. Confirmations never skip moderation and only appear in the digest, not as an instant mail. Payload keys starting with `_` are set by the server only; client-sent ones are dropped.
+
+District pages (`/stadt/<city>/<district>`, `serveCity()` in `src/routes.js`, same template as the city page) exist from `MIN_DISTRICT_PLACES` (4) active, verified venues sharing the same `citySlug(breweries.district)`; mirrored as `DISTRICT_MIN` in `public/admin.html`. Below that a known district redirects 302 to its city, an unknown one is a 404. Build every list of them from `districtIndex()`/`districtPaths()`/`hasDistrictPage()` so nothing links to a page that doesn't exist. `district` is only set by the admin (suggestions from Nominatim's `suburb`, one request per second, never the postcode: it spans several districts); new venues start with NULL. City and district ledes are rendered by the server in both languages (`data-lede-de`/`data-lede-en`).
 
 Style pages (`src/styles.js`): a price belongs to a style if the report names it, or if it names none and the venue pours only that one style. Only pages with substance are indexed (`isIndexable()`: at least one venue plus a second venue, a price or an IBU value); the rest are `noindex` and stay out of sitemap, `llms.txt` and IndexNow. Use `indexableStyles()` for every such list. Public style lists go through `STYLE_PUBLIC_SQL`, which hides a style until one of its places is approved.
 

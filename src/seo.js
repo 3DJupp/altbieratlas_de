@@ -10,7 +10,7 @@
 
 import {
   escHtml, fmtSizeDe, fmtDateDe, sizeNum, sameSlot,
-  citySlug, cityIndex, PAGE_DATES, fmtEventRangeDe,
+  citySlug, cityIndex, districtIndex, districtPaths, hasDistrictPage, PAGE_DATES, fmtEventRangeDe,
 } from "./routes.js";
 import { siteConfig, STYLE_PUBLIC_SQL, inComparisons, isFreshPrice, formatEuro } from "./utils.js";
 import { POST_PUBLIC_SQL, plainText } from "./posts.js";
@@ -48,7 +48,7 @@ const ORG = {
 async function loadVenues(env) {
   const [bRes, pRes, bsRes] = await Promise.all([
     env.DB.prepare(
-      `SELECT b.id, b.name, b.short_name, b.type, b.city, b.country, b.address,
+      `SELECT b.id, b.name, b.short_name, b.type, b.city, b.country, b.district, b.address,
               b.founded, b.website, b.description_de, b.is_historical, b.updated_at,
               COALESCE(v.name_de, b.type) AS type_label, sb.name AS successor_name
        FROM breweries b LEFT JOIN venue_types v ON v.id = b.type
@@ -143,10 +143,11 @@ function breadcrumb(items) {
 // GET /llms.txt — kompakter, verlinkter Überblick für Sprachmodelle.
 export async function llmsTxt(req, env) {
   const base = new URL(req.url).origin;
-  let venues = [], priceCount = 0, cities = {}, posts = [], stylePages = [];
+  let venues = [], priceCount = 0, cities = {}, districts = {}, posts = [], stylePages = [];
   try {
     ({ venues, priceCount } = await loadVenues(env));
     cities = await cityIndex(env);
+    districts = await districtIndex(env);
     posts = (await env.DB.prepare(
       `SELECT id, title_de, teaser_de, body_de, published_at FROM posts WHERE ${POST_PUBLIC_SQL}
        ORDER BY published_at DESC LIMIT 30`
@@ -166,7 +167,10 @@ export async function llmsTxt(req, env) {
     `- [Altbier in ${c.city}](${base}/stadt/${slug}): ` +
     [c.current ? `${c.current} ${c.current == 1 ? "aktiver Ort" : "aktive Orte"}` : null,
      c.total > c.current ? `${c.total - c.current} ${c.total - c.current == 1 ? "historischer" : "historische"}` : null]
-      .filter(Boolean).join(", "));
+      .filter(Boolean).join(", ") +
+    // Stadtteilseiten eingerückt unter ihrer Stadt
+    Object.entries(districts[slug] || {}).filter(([, d]) => hasDistrictPage(d)).map(([d, e]) =>
+      `\n  - [Altbier in ${e.city}-${e.district}](${base}/stadt/${slug}/${d}): ${e.current} aktive Orte`).join(""));
 
   const txt = `# Altbieratlas
 
@@ -290,6 +294,7 @@ ${priced.length ? `- Teuerstes 0,25 l: ${priced.at(-1).v.name} (${priced.at(-1).
       const lines = [`#### ${v.name}${v.is_historical ? " (historisch, nicht mehr in Betrieb)" : ""}`, ""];
       lines.push(`- Art: ${v.type_label}`);
       lines.push(`- Seite: ${base}/ort/${encodeURIComponent(v.id)}`);
+      if (v.district) lines.push(`- Stadtteil: ${v.district}`);
       if (v.address) lines.push(`- Adresse: ${oneLine(v.address)}${v.address.includes(v.city) ? "" : ", " + v.city}`);
       if (v.founded) lines.push(`- Gegründet: ${v.founded}`);
       if (v.successor_name) lines.push(`- Heute bei: ${v.successor_name}`);
@@ -786,7 +791,7 @@ async function submitChanged(env, key, host, since, until = null) {
   const to = "COALESCE(?2, datetime('now'))";
   const [bRes, eRes, pRes] = await Promise.all([
     env.DB.prepare(
-      `SELECT DISTINCT b.id, b.city FROM breweries b
+      `SELECT DISTINCT b.id, b.city, b.district FROM breweries b
        LEFT JOIN prices p ON p.brewery_id = b.id AND p.status = 'approved'
          AND p.created_at > ${from} AND p.created_at <= ${to}
        WHERE b.status = 'approved'
@@ -810,10 +815,13 @@ async function submitChanged(env, key, host, since, until = null) {
   const urls = new Set();
   // Stadtseiten nur, wenn es sie gibt (cityIndex), sonst meldeten wir 404-URLs
   const cities = breweries.length ? await cityIndex(env) : {};
+  const districts = new Set(breweries.length ? districtPaths(await districtIndex(env)) : []);
   for (const b of breweries) {
     urls.add(`${base}/ort/${encodeURIComponent(b.id)}`);
     const slug = citySlug(b.city);
     if (slug && cities[slug]) urls.add(`${base}/stadt/${slug}`);
+    const path = `${slug}/${citySlug(b.district)}`;
+    if (districts.has(path)) urls.add(`${base}/stadt/${path}`);
   }
   // Preise und Ausschank der betroffenen Orte stehen auch auf den Sortenseiten
   if (breweries.length) {

@@ -259,11 +259,7 @@ const params = new URLSearchParams(location.search);
 const pathSlug = decodeURIComponent((location.pathname.match(/^\/ort\/([^/]+)/) || [])[1] || "");
 const id = pathSlug || params.get("id") || "uerige";
 const root = document.getElementById("brewery-root");
-// Muss mit citySlug() in src/routes.js übereinstimmen.
-const citySlug = (name) => String(name || "").toLowerCase()
-  .replace(/ä/g, "ae").replace(/ö/g, "oe").replace(/ü/g, "ue").replace(/ß/g, "ss")
-  .normalize("NFD").replace(/[\u0300-\u036f]/g, "")
-  .replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+const citySlug = window.atlasSlug;
 // Überschrift über den Sorten: kommt aus dem Ortstyp (venue_types.header_*); ohne Angabe
 // (z. B. Mock-Modus) „gebraut“ nur bei Produzenten, sonst „ausgeschenkt“ bzw. „erhältlich“.
 function stylesTitle(b, l) {
@@ -417,6 +413,7 @@ const isSsr = root.dataset.ssr === "1";
         <nav class="breadcrumb" aria-label="Breadcrumb">
           <a href="/" data-i18n="nav.map">Karte</a>
           <span>›</span> <a href="/stadt/${citySlug(b.city)}">${b.city}</a>
+          ${b.districtSlug ? `<span>›</span> <a href="/stadt/${citySlug(b.city)}/${b.districtSlug}">${b.district}</a>` : ''}
           <span>›</span> <span>${b.name}</span>
         </nav>
         <div class="brewery-head">

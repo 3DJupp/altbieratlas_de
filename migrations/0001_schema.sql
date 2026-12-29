@@ -23,6 +23,9 @@ CREATE TABLE IF NOT EXISTS breweries (
   type           TEXT NOT NULL REFERENCES venue_types(id),
   city           TEXT NOT NULL,
   country        TEXT NOT NULL DEFAULT 'DE',
+  -- Stadtteil, vom Admin bestätigt (Vorschlag aus den Koordinaten); NULL = offen.
+  -- Ab MIN_DISTRICT_PLACES Orten entsteht /stadt/<stadt>/<stadtteil>.
+  district       TEXT,
   address        TEXT,
   maps_url       TEXT,
   -- Google Place ID (Places API New). Einzige Google-Angabe, die dauerhaft

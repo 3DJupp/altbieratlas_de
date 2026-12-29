@@ -2,7 +2,7 @@
 // Altbieratlas — Worker-Utilities
 // ============================================================
 
-export const APP_VERSION = "0.20.0";
+export const APP_VERSION = "0.21.0";
 
 import { mapsLink } from "./googlePlaces.js";
 
@@ -911,6 +911,7 @@ export function brewRow(r, styles = []) {
     type: LEGACY_TYPE[r.type] || r.type,
     city: r.city,
     country: r.country,
+    district: r.district || null,
     address: r.address,
     // Fertiger Maps-Link (Place ID → maps_url → Koordinaten), siehe mapsLink()
     mapsUrl: mapsLink(r),
